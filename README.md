@@ -1,3 +1,32 @@
-# @countinghouse/ch-access-sentry
+# ch-access-sentry
 
-A countinghouse access module for Sentry, read only. Nothing to install yet.
+A countinghouse access module for Sentry. It reads a sentry.io organization's recent unresolved issues through
+Sentry's MCP server, read only. The runtime sends the token to Sentry. In a worker, which is how ch-local always
+runs modules, this module's code is not given it.
+
+It reads sentry.io organizations in the US region only; an EU-region or self-hosted Sentry is not supported.
+
+## The action
+
+`sentryService.recentIssues` takes `{projects, days, notAfter?}`: one to three project slugs, a window of 1 to 30 days
+up to now, and an optional time in ms after which no further issue is read. It answers the organization's unresolved
+issues last seen in the window, most frequent first, at most 10. Each issue has its short id, title, culprit, level,
+Sentry's event and user counts, when it was first and last seen, its assignee, its in-app stack frames, and a link
+built from the organization and the short id. An issue that couldn't be read is listed under `coverage.notChecked`
+with the reason.
+
+## Settings and token
+
+- `sentryOrg`: the slug of the sentry.io organization to read.
+- The token is a Sentry personal token with only `org:read`, `project:read` and `event:read`, which the runtime sends
+  as `SENTRY_TOKEN`.
+
+## What it calls
+
+Three of Sentry's MCP tools, each with a fixed set of arguments: `find_organizations` (the organization check, before
+anything else), `search_issues` (one search, built from fixed parts in Sentry's syntax) and `get_issue_details` (one
+per issue). Any other tool is refused before a call is made.
+
+## License
+
+Apache-2.0

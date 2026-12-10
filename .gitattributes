@@ -1,0 +1,3 @@
+# Text is checked out with LF on every system, so tests and fixtures see the
+# same bytes on Windows runners.
+* text=auto eol=lf

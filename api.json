@@ -1,0 +1,26 @@
+{
+  "device": {
+    "friendlyName": "ch-access-sentry",
+    "manufacturer": "ch-packs",
+    "modelDescription": "Access module of the ch-packs family: reads a sentry.io organization's recent unresolved issues through Sentry's MCP server, declared as the remote 'sentry'. Read only. The runtime sends the token to Sentry. In a worker, which is how ch-local always runs modules, this module's code is not given it.",
+    "serviceList": {
+      "urn:ch-packs:serviceID:sentryService": {
+        "actionList": [
+          {
+            "name": "recentIssues",
+            "description": "The organization's unresolved Sentry issues last seen in the window asked (1 to 30 days up to now), in the projects asked, most frequent first, at most 10: each with its short id, title, culprit, level, Sentry's event and user counts, first and last seen, assignee, in-app stack frames, and its link, rebuilt from the organization and the short id. The organization is the sentryOrg setting, a US-region sentry.io organization, checked before anything is read. An issue that couldn't be read, or wasn't read before notAfter, is listed in coverage with the reason.",
+            "input": {
+              "schema": "/sentryService/recentIssues/input"
+            },
+            "output": {
+              "schema": "/sentryService/recentIssues/output"
+            },
+            "fault": {
+              "schema": "/fault/sentryService/recentIssues/fault"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
