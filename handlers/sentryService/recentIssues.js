@@ -15,7 +15,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 3;
 const MAX_DAYS = 30;
 
-// The cleared refusal (business, 12-10), verbatim.
+// The refusal, verbatim.
 const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
 
 const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
