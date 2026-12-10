@@ -88,14 +88,14 @@ test('input outside its bounds is refused before any call', async () => {
 
 test('the search is built from fixed parts only, with exactly its keys', async () => {
   const cases = [
-    [['ch-e2e-api'], 14, 'is:unresolved project:ch-e2e-api lastSeen:-14d'],
-    [['ch-e2e-api', 'ch-e2e-web', 'ch_e2e_jobs'], 1, 'is:unresolved project:[ch-e2e-api,ch-e2e-web,ch_e2e_jobs] lastSeen:-1d'],
-    [['ch-e2e-api'], 30, 'is:unresolved project:ch-e2e-api lastSeen:-30d']
+    [['ch-e2e-api'], 14, 'is:unresolved project:ch-e2e-api lastSeen:-14d', '14d'],
+    [['ch-e2e-api', 'ch-e2e-web', 'ch_e2e_jobs'], 1, 'is:unresolved project:[ch-e2e-api,ch-e2e-web,ch_e2e_jobs] lastSeen:-1d', '24h'],
+    [['ch-e2e-api'], 30, 'is:unresolved project:ch-e2e-api lastSeen:-30d', '30d']
   ];
-  for (const [projects, days, query] of cases) {
+  for (const [projects, days, query, period] of cases) {
     const ctx = fakeCtx(routes(), {settings: SETTINGS});
     const r = await recentIssues(input({projects, days}), ctx);
-    assert.deepStrictEqual(ctx.calls[1].args, {organizationSlug: ORG, regionUrl: US, query, limit: 10, sort: 'freq', period: `${days}d`});
+    assert.deepStrictEqual(ctx.calls[1].args, {organizationSlug: ORG, regionUrl: US, query, limit: 10, sort: 'freq', period});
     assert.deepStrictEqual(r.output.window, {from: new Date(T0 - days * 86400000).toISOString(), to: new Date(T0).toISOString()});
   }
 });
@@ -412,4 +412,25 @@ test('F5: the module\'s own table errors pass through the org read and the detai
   const other = Object.assign(new Error('REMOTE_TIMEOUT: slow'), {code: 'REMOTE_TIMEOUT'});
   const ctx = fakeCtx(routes({find_organizations: () => { throw other; }}), {settings: SETTINGS});
   await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'ORG_NOT_SUPPORTED');
+});
+
+test('the period is the smallest of Sentry\'s that holds the window; lastSeen stays the exact window', async () => {
+  const want = {1: '24h', 2: '7d', 7: '7d', 8: '14d', 14: '14d', 15: '30d', 30: '30d'};
+  for (const [days, period] of Object.entries(want)) assert.strictEqual(issues.periodOf(Number(days)), period, days);
+  for (const days of [0, 31, 1.5, -1, '7', null]) assert.strictEqual(issues.periodOf(days), null, String(days));
+  // a stand-in for a search that refuses a period outside its own six values (Sentry's
+  // enum, as a probe read it): every days value gets its issue
+  const PERIODS = ['1h', '24h', '7d', '14d', '30d', '90d'];
+  const refusing = (args) => (!PERIODS.includes(args.period) ? refused('Invalid period') : search([item(1)]));
+  // every days value the input schema admits has a period
+  const most = require('../schema.json').sentryService.recentIssues.input.properties.days.maximum;
+  assert.strictEqual(most, 30);
+  for (let days = 1; days <= most; days++) {
+    const ctx = fakeCtx(routes({search_issues: refusing, get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+    const r = await recentIssues(input({days}), ctx);
+    assert.strictEqual(ctx.calls[1].args.period, issues.periodOf(days), String(days));
+    assert.ok(['24h', '7d', '14d', '30d'].includes(ctx.calls[1].args.period), String(days));
+    assert.ok(ctx.calls[1].args.query.endsWith(` lastSeen:-${days}d`), String(days));
+    assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-1'], String(days));
+  }
 });

@@ -9,7 +9,7 @@
 // each issue listed, in order, while the clock is at or before notAfter.
 const remote = require('../../lib/remote');
 const clock = require('../../lib/clock');
-const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
+const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, periodOf, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 3;
@@ -60,7 +60,7 @@ module.exports = async (input, ctx) => {
   if (late()) { coverage.deadlineHit = true; return answer([]); }
 
   // 2. one search: fixed parts only
-  const s = await read('search_issues', {organizationSlug: org, regionUrl: REGION_URL, query: queryOf(projects, days), limit: MAX_ISSUES, sort: 'freq', period: `${days}d`});
+  const s = await read('search_issues', {organizationSlug: org, regionUrl: REGION_URL, query: queryOf(projects, days), limit: MAX_ISSUES, sort: 'freq', period: periodOf(days)});
   if (s.refused != null) throw refused(ctx, s.refused.status);
   if (!Array.isArray(s.body.issues)) throw ctx.error('REMOTE_ANSWER_INVALID', 'Sentry\'s search answered without a list of issues');
   const listed = s.body.issues.slice(0, MAX_ISSUES);
