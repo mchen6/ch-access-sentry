@@ -84,6 +84,20 @@ test('a tool in the table goes out with exactly its keys; any other key or a mis
   }
 });
 
+test('search_issues\' period goes out only as one of the four the module maps to; any other is refused before the call', async () => {
+  const base = {organizationSlug: 'ch-e2e-org', regionUrl: 'https://us.sentry.io', query: 'is:unresolved', limit: 10, sort: 'freq'};
+  for (const period of ['24h', '7d', '14d', '30d']) {
+    const ok = fakeCtx(anyAnswer);
+    await remote.request(ok, 'search_issues', {...base, period});
+    assert.strictEqual(ok.calls.length, 1, period);
+  }
+  for (const period of ['1d', '1h', '90d', '2d', '', 14, null, ['14d'], '14d ']) {
+    const ctx = fakeCtx(anyAnswer);
+    await assert.rejects(remote.request(ctx, 'search_issues', {...base, period}), (e) => e.code === 'ARGUMENTS_NOT_IN_TABLE', String(period));
+    assert.strictEqual(ctx.calls.length, 0, String(period));
+  }
+});
+
 test('the source names no tool of the server but the table\'s', () => {
   const outside = offered.filter((t) => !TABLE.includes(t));
   const files = [];
