@@ -9,7 +9,7 @@
 // each issue listed, in order, while the clock is at or before notAfter.
 const remote = require('../../lib/remote');
 const clock = require('../../lib/clock');
-const {REGION_URL, SLUG, MAX_ISSUES, orgSupported, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
+const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 3;
@@ -20,6 +20,9 @@ const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written.
 
 const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
 const refused = (ctx, status) => ctx.error('SENTRY_REFUSED', 'Sentry refused the read', {class: remote.classOf(status)});
+
+// lib/remote.js's own refusals, thrown before any call: no remote text in them
+const ownTableError = (e) => e != null && (e.code === 'TOOL_NOT_IN_TABLE' || e.code === 'ARGUMENTS_NOT_IN_TABLE');
 
 module.exports = async (input, ctx) => {
   const org = ctx.settings != null ? ctx.settings.sentryOrg : undefined;
@@ -44,13 +47,14 @@ module.exports = async (input, ctx) => {
   if (late()) { coverage.deadlineHit = true; return answer([]); }
 
   // 1. the org check, before anything else: any answer but the org's own US
-  // entry is the one refusal (an answer without its structured part too)
+  // entry is the one refusal, and so is any failure of the read (its own
+  // text never shows), except the module's own table errors, its bugs
   let o;
   try {
     o = await read('find_organizations', {query: org});
   } catch (e) {
-    if (e != null && e.code === 'REMOTE_ANSWER_INVALID') throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
-    throw e;
+    if (ownTableError(e)) throw e;
+    throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
   }
   if (o.refused != null || !orgSupported(o.body, org)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
   if (late()) { coverage.deadlineHit = true; return answer([]); }
@@ -81,7 +85,7 @@ module.exports = async (input, ctx) => {
       d = await read('get_issue_details', {organizationSlug: org, regionUrl: REGION_URL, issueId: shortId});
     } catch (e) {
       // the module's own table errors are its bugs, never one issue's
-      if (e != null && (e.code === 'TOOL_NOT_IN_TABLE' || e.code === 'ARGUMENTS_NOT_IN_TABLE')) throw e;
+      if (ownTableError(e)) throw e;
       coverage.notChecked.push({shortId, what: 'its details couldn\'t be read'});
       continue;
     }
@@ -93,7 +97,9 @@ module.exports = async (input, ctx) => {
     }
     const level = levelOf(d.body);
     if (level == null) { coverage.notChecked.push({shortId, what: 'its level couldn\'t be read'}); continue; }
-    issues.push({...r.issue, level, frames: framesOf(d.body)});
+    const frames = framesOf(d.body);
+    if (frames == null) { coverage.notChecked.push({shortId, what: FIELD_UNREAD}); continue; }
+    issues.push({...r.issue, level, frames});
   }
   return answer(issues);
 };
