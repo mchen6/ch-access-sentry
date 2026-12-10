@@ -16,7 +16,7 @@ const outputSchema = require('../schema.json').sentryService.recentIssues.output
 const validOutput = new Ajv2020({allErrors: true, strict: false}).compile(outputSchema);
 const assertSchema = (output) => assert.ok(validOutput(output), JSON.stringify(validOutput.errors));
 
-const ORG = 'ch-e2e-org';
+const ORG = 'acme-example';
 const SETTINGS = {sentryOrg: ORG};
 const T0 = Date.parse('2026-12-01T12:00:00Z');
 const US = 'https://us.sentry.io';
@@ -50,7 +50,7 @@ test('the org check refuses every other answer with the cleared text, and nothin
     'webUrl with a slash': orgs([{...ownOrg, webUrl: `${ownOrg.webUrl}/`}]),
     'webUrl of another host': orgs([{...ownOrg, webUrl: 'https://sentry.example.invalid'}]),
     'no webUrl': orgs([{slug: ORG, regionUrl: US}]),
-    'another org only': orgs([{...ownOrg, slug: 'ch-e2e-other', webUrl: 'https://ch-e2e-other.sentry.io'}]),
+    'another org only': orgs([{...ownOrg, slug: 'other-example', webUrl: 'https://other-example.sentry.io'}]),
     'the org twice': orgs([ownOrg, ownOrg]),
     'an empty list': orgs([]),
     'not a list': result({organizations: {0: ownOrg}}),
@@ -65,7 +65,7 @@ test('the org check refuses every other answer with the cleared text, and nothin
 });
 
 test('a setting that isn\'t a slug is refused before any call', async () => {
-  for (const sentryOrg of [undefined, '', 'CH-E2E-ORG', 'ch e2e', 'ch.e2e', '-ch', 'ch/e2e', 'a'.repeat(51), 7, ['ch-e2e-org']]) {
+  for (const sentryOrg of [undefined, '', 'ACME-EXAMPLE', 'ch e2e', 'ch.e2e', '-ch', 'ch/e2e', 'a'.repeat(51), 7, ['acme-example']]) {
     const ctx = fakeCtx(routes(), {settings: {sentryOrg}});
     await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'SETTING_REJECTED', String(sentryOrg));
     assert.strictEqual(ctx.calls.length, 0);
@@ -202,7 +202,7 @@ test('a search answer without a list of issues is refused', async () => {
 });
 
 test('an issue in a project not asked for is left out; one without a project is not checked', () => {
-  assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: 'ch-e2e-other'}), ORG, ['ch-e2e-api']), {outside: true});
+  assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: 'other-example'}), ORG, ['ch-e2e-api']), {outside: true});
   assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: undefined}), ORG, ['ch-e2e-api']), {shortId: 'CH-E2E-1', notChecked: 'an answer this module can\'t read'});
 });
 
@@ -227,8 +227,8 @@ test('level: one tag keyed level with a known value, else none', () => {
 test('the org check, pure: exactly one own entry, US region, the org\'s own host', () => {
   const page = (organizations) => ({organizations, hasMore: false, nextCursor: null});
   assert.strictEqual(issues.orgSupported(page([ownOrg]), ORG), true);
-  assert.strictEqual(issues.orgSupported(page([ownOrg, {...ownOrg, slug: 'ch-e2e-other'}]), ORG), true);
-  assert.strictEqual(issues.orgSupported(page([{...ownOrg, webUrl: 'https://ch-e2e-org.sentry.io.example.invalid'}]), ORG), false);
+  assert.strictEqual(issues.orgSupported(page([ownOrg, {...ownOrg, slug: 'other-example'}]), ORG), true);
+  assert.strictEqual(issues.orgSupported(page([{...ownOrg, webUrl: 'https://acme-example.sentry.io.example.invalid'}]), ORG), false);
   assert.strictEqual(issues.orgSupported(null, ORG), false);
 });
 
@@ -246,7 +246,7 @@ test('a details call that fails or answers unread loses only that issue; the oth
 });
 
 test('an item without a readable project is not checked, never left out unsaid', async () => {
-  const ctx = fakeCtx(routes({search_issues: search([item(1, {projectSlug: undefined}), item(2, {projectSlug: {slug: 'ch-e2e-api'}}), item(3, {projectSlug: 'ch-e2e-other'})])}), {settings: SETTINGS});
+  const ctx = fakeCtx(routes({search_issues: search([item(1, {projectSlug: undefined}), item(2, {projectSlug: {slug: 'ch-e2e-api'}}), item(3, {projectSlug: 'other-example'})])}), {settings: SETTINGS});
   const r = await recentIssues(input(), ctx);
   assert.deepStrictEqual(r.output.coverage.notChecked, [{shortId: 'CH-E2E-1', what: 'an answer this module can\'t read'}, {shortId: 'CH-E2E-2', what: 'an answer this module can\'t read'}]);
   assert.strictEqual(r.output.coverage.issuesListed, 2);
@@ -278,7 +278,7 @@ test('notAfter already past: no call at all', async () => {
 });
 
 test('issuesListed counts the issues in the projects asked: issues and notChecked add up to it', async () => {
-  const list = [item(1), item(2, {projectSlug: 'ch-e2e-other'}), item(3, {occurrences: -1}), item(4)];
+  const list = [item(1), item(2, {projectSlug: 'other-example'}), item(3, {occurrences: -1}), item(4)];
   const ctx = fakeCtx(routes({search_issues: search(list), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
   const r = await recentIssues(input(), ctx);
   assert.strictEqual(r.output.coverage.issuesListed, 3);
@@ -342,20 +342,20 @@ test('L4: the org check refuses a list with more pages, a cursor, or an entry th
   const ok = {organizations: [ownOrg], hasMore: false, nextCursor: null};
   assert.strictEqual(issues.orgSupported(ok, ORG), true);
   for (const body of [{...ok, hasMore: true}, {...ok, hasMore: undefined}, {...ok, hasMore: 'false'}, {...ok, nextCursor: 'c1'}, {...ok, organizations: [ownOrg, null]},
-    {...ok, organizations: ['ch-e2e-org', ownOrg]}, {...ok, organizations: [[ownOrg]]}]) {
+    {...ok, organizations: ['acme-example', ownOrg]}, {...ok, organizations: [[ownOrg]]}]) {
     assert.strictEqual(issues.orgSupported(body, ORG), false, JSON.stringify(body));
   }
 });
 
 test('L5: arguments must be a plain object', async () => {
-  class Args { constructor() { this.query = 'ch-e2e-org'; } }
-  const withProto = Object.assign(Object.create({limit: 10}), {query: 'ch-e2e-org'});
-  for (const args of [new Args(), withProto, Object.assign(new Map(), {query: 'ch-e2e-org'})]) {
+  class Args { constructor() { this.query = 'acme-example'; } }
+  const withProto = Object.assign(Object.create({limit: 10}), {query: 'acme-example'});
+  for (const args of [new Args(), withProto, Object.assign(new Map(), {query: 'acme-example'})]) {
     const ctx = fakeCtx(routes(), {settings: SETTINGS});
     await assert.rejects(require('../lib/remote').request(ctx, 'find_organizations', args), (e) => e.code === 'ARGUMENTS_NOT_IN_TABLE');
     assert.strictEqual(ctx.calls.length, 0);
   }
-  const bare = Object.assign(Object.create(null), {query: 'ch-e2e-org'});
+  const bare = Object.assign(Object.create(null), {query: 'acme-example'});
   const ctx = fakeCtx(routes(), {settings: SETTINGS});
   await require('../lib/remote').request(ctx, 'find_organizations', bare);
   assert.strictEqual(ctx.calls.length, 1);
@@ -369,7 +369,7 @@ test('L6: more shapes pinned: short ids, the org check, the setting', async () =
     {...ownOrg, webUrl: `https://${ORG.toUpperCase()}.sentry.io`}]) {
     assert.strictEqual(issues.orgSupported({organizations: [own], hasMore: false, nextCursor: null}, ORG), false, JSON.stringify(own));
   }
-  for (const sentryOrg of ['сh-e2e-org', 'ch-e2e-org\n', 'ch-e2e-org ']) {
+  for (const sentryOrg of ['\u0430cme-example', 'acme-example\n', 'acme-example ']) {
     const ctx = fakeCtx(routes(), {settings: {sentryOrg}});
     await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'SETTING_REJECTED', JSON.stringify(sentryOrg));
     assert.strictEqual(ctx.calls.length, 0);
