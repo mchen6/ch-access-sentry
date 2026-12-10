@@ -1,0 +1,61 @@
+{
+  "name": "@countinghouse/ch-access-sentry",
+  "version": "0.0.0",
+  "description": "countinghouse access module for Sentry: recent unresolved issues and their stack frames through Sentry's remote MCP server, read-only, with a token that the runtime sends to Sentry and this module never sees.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mchen6/ch-access-sentry.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "files": [
+    "api.json",
+    "schema.json",
+    "handlers/",
+    "lib/"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "validate": "node scripts/validate.js"
+  },
+  "devDependencies": {
+    "countinghouse": "git+https://github.com/mchen6/countinghouse.git#27507933da6efcf2fdc2184bd430cbdc73a1950c"
+  },
+  "allowScripts": {
+    "dtrace-provider": false,
+    "msgpackr-extract": false,
+    "sqlite3": false
+  },
+  "countinghouse": {
+    "role": "part",
+    "settings": {
+      "sentryOrg": {
+        "type": "string",
+        "maxLength": 50,
+        "title": "Sentry organization",
+        "description": "The slug of the sentry.io organization to read issues from."
+      }
+    },
+    "remotes": [
+      {
+        "name": "sentry",
+        "url": "https://mcp.sentry.dev/mcp",
+        "credential": {
+          "env": "SENTRY_TOKEN",
+          "header": "Authorization",
+          "scheme": "Sentry-Bearer"
+        },
+        "tools": [
+          "find_organizations",
+          "search_issues",
+          "get_issue_details"
+        ]
+      }
+    ]
+  }
+}

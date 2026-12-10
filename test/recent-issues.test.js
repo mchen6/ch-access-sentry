@@ -1,0 +1,301 @@
+'use strict';
+// sentryService.recentIssues: the org check first (US-region sentry.io only),
+// the setting and the input checked before any call, the search built from
+// fixed parts, the calls bounded, and only the listed fields kept.
+const test = require('node:test');
+const assert = require('node:assert');
+const {fakeCtx, result, refused} = require('./fake-ctx');
+const clock = require('../lib/clock');
+const issues = require('../lib/issues');
+const recentIssues = require('../handlers/sentryService/recentIssues');
+const path = require('node:path');
+
+// the runtime's own JSON Schema validator (countinghouse's ajv), on schema.json's output schema
+const Ajv2020 = require(require.resolve('ajv/dist/2020', {paths: [path.dirname(require.resolve('countinghouse/package.json'))]}));
+const outputSchema = require('../schema.json').sentryService.recentIssues.output;
+const validOutput = new Ajv2020({allErrors: true, strict: false}).compile(outputSchema);
+const assertSchema = (output) => assert.ok(validOutput(output), JSON.stringify(validOutput.errors));
+
+const ORG = 'ch-e2e-org';
+const SETTINGS = {sentryOrg: ORG};
+const T0 = Date.parse('2026-12-01T12:00:00Z');
+const US = 'https://us.sentry.io';
+const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
+
+const orgs = (list) => result({organizations: list, hasMore: false, nextCursor: null});
+const ownOrg = {slug: ORG, regionUrl: US, webUrl: `https://${ORG}.sentry.io`};
+const item = (n, over = {}) => ({shortId: `CH-E2E-${n}`, title: `Fixture error ${n}`, culprit: 'app.handler', firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z',
+  occurrences: 3, usersImpacted: 1, projectSlug: 'ch-e2e-api', url: `https://${ORG}.sentry.invalid/issues/CH-E2E-${n}`, status: 'unresolved', assignedTo: null,
+  assigneeEmail: 'someone@example.invalid', reporter: null, seerActionability: 'low', issueCategory: 'error', substatus: 'new', ...over});
+const search = (list) => result({issues: list, executedSearch: {query: 'x', sort: 'freq', period: '14d', projectSlugOrId: null}, presentationHint: 'a hint for a model', suggestedActions: [], notes: []});
+const routes = (over = {}) => ({find_organizations: orgs([ownOrg]), search_issues: search([]), get_issue_details: result({}), ...over});
+const input = (over = {}) => ({projects: ['ch-e2e-api'], days: 14, ...over});
+
+test.beforeEach(() => { clock.now = () => T0; });
+test.afterEach(() => { clock.now = () => Date.now(); });
+
+test('the org check: the org\'s own US entry passes, and the search follows', async () => {
+  const ctx = fakeCtx(routes(), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations', 'search_issues']);
+  assert.deepStrictEqual(ctx.calls[0].args, {query: ORG});
+  assert.strictEqual(r.output.org, ORG);
+});
+
+test('the org check refuses every other answer with the cleared text, and nothing is read after it', async () => {
+  const cases = {
+    'EU region': orgs([{...ownOrg, regionUrl: 'https://de.sentry.io'}]),
+    'region with a slash': orgs([{...ownOrg, regionUrl: `${US}/`}]),
+    'no region': orgs([{slug: ORG, webUrl: ownOrg.webUrl}]),
+    'webUrl with a slash': orgs([{...ownOrg, webUrl: `${ownOrg.webUrl}/`}]),
+    'webUrl of another host': orgs([{...ownOrg, webUrl: 'https://sentry.example.invalid'}]),
+    'no webUrl': orgs([{slug: ORG, regionUrl: US}]),
+    'another org only': orgs([{...ownOrg, slug: 'ch-e2e-other', webUrl: 'https://ch-e2e-other.sentry.io'}]),
+    'the org twice': orgs([ownOrg, ownOrg]),
+    'an empty list': orgs([]),
+    'not a list': result({organizations: {0: ownOrg}}),
+    'refused': refused(JSON.stringify({status: 403})),
+    'refused, plain text': refused('Forbidden')
+  };
+  for (const [what, answer] of Object.entries(cases)) {
+    const ctx = fakeCtx(routes({find_organizations: answer}), {settings: SETTINGS});
+    await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'ORG_NOT_SUPPORTED' && e.message === `ORG_NOT_SUPPORTED: ${ORG_REFUSAL}`, what);
+    assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations'], what);
+  }
+});
+
+test('a setting that isn\'t a slug is refused before any call', async () => {
+  for (const sentryOrg of [undefined, '', 'CH-E2E-ORG', 'ch e2e', 'ch.e2e', '-ch', 'ch/e2e', 'a'.repeat(51), 7, ['ch-e2e-org']]) {
+    const ctx = fakeCtx(routes(), {settings: {sentryOrg}});
+    await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'SETTING_REJECTED', String(sentryOrg));
+    assert.strictEqual(ctx.calls.length, 0);
+  }
+});
+
+test('input outside its bounds is refused before any call', async () => {
+  const bad = [
+    {projects: undefined}, {projects: []}, {projects: ['a', 'b', 'c', 'd']}, {projects: ['ch-e2e-api', 'ch-e2e-api']},
+    {projects: ['Ch-e2e']}, {projects: ['ch e2e']}, {projects: ['../x']}, {projects: ['a]b']}, {projects: ['ch-e2e-api lastSeen:-90d']}, {projects: 'ch-e2e-api'},
+    {days: 0}, {days: 31}, {days: 1.5}, {days: '7'}, {days: undefined},
+    {notAfter: -1}, {notAfter: '1'}, {notAfter: 1.5}
+  ];
+  for (const over of bad) {
+    const ctx = fakeCtx(routes(), {settings: SETTINGS});
+    await assert.rejects(recentIssues(input(over), ctx), (e) => e.code === 'INPUT_REJECTED', JSON.stringify(over));
+    assert.strictEqual(ctx.calls.length, 0, JSON.stringify(over));
+  }
+});
+
+test('the search is built from fixed parts only, with exactly its keys', async () => {
+  const cases = [
+    [['ch-e2e-api'], 14, 'is:unresolved project:ch-e2e-api lastSeen:-14d'],
+    [['ch-e2e-api', 'ch-e2e-web', 'ch_e2e_jobs'], 1, 'is:unresolved project:[ch-e2e-api,ch-e2e-web,ch_e2e_jobs] lastSeen:-1d'],
+    [['ch-e2e-api'], 30, 'is:unresolved project:ch-e2e-api lastSeen:-30d']
+  ];
+  for (const [projects, days, query] of cases) {
+    const ctx = fakeCtx(routes(), {settings: SETTINGS});
+    const r = await recentIssues(input({projects, days}), ctx);
+    assert.deepStrictEqual(ctx.calls[1].args, {organizationSlug: ORG, regionUrl: US, query, limit: 10, sort: 'freq', period: `${days}d`});
+    assert.deepStrictEqual(r.output.window, {from: new Date(T0 - days * 86400000).toISOString(), to: new Date(T0).toISOString()});
+  }
+});
+
+test('a refused search is refused, classed by its status', async () => {
+  const cases = [[JSON.stringify({status: 403}), 'scope'], [JSON.stringify({status: 429}), 'rate'], [JSON.stringify({status: 500}), 'unknown'], ['Forbidden (403)', 'unknown']];
+  for (const [text, cls] of cases) {
+    const ctx = fakeCtx(routes({search_issues: refused(text)}), {settings: SETTINGS});
+    await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'SENTRY_REFUSED' && e.details != null && e.details.class === cls, text);
+    assert.strictEqual(ctx.calls.length, 2);
+  }
+});
+
+test('past notAfter after the org check: no search, and the cutoff is said', async () => {
+  let t = T0;
+  clock.now = () => t;
+  const ctx = fakeCtx({...routes(), find_organizations: () => { t = T0 + 1001; return orgs([ownOrg]); }}, {settings: SETTINGS});
+  const r = await recentIssues(input({notAfter: T0 + 1000}), ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations']);
+  assert.deepStrictEqual(r.output.issues, []);
+  assert.strictEqual(r.output.coverage.deadlineHit, true);
+  assert.strictEqual(r.output.coverage.calls, 1);
+});
+
+// get_issue_details' answer for an issue, as C1 recorded its shape (fields not read included)
+const details = (n, over = {}) => result({
+  issue: {shortId: `CH-E2E-${n}`, title: 'not read', url: `https://${ORG}.sentry.invalid/issues/CH-E2E-${n}`, assignedTo: null, project: 'ch-e2e-api'},
+  event: {id: 'f'.repeat(32), tags: [{key: 'environment', value: 'test'}, {key: 'level', value: 'error'}],
+    user: {geo: {city: 'Nowhere', region: 'Fixture'}, email: null}, request: null,
+    exceptions: [{type: 'Error', value: 'fixture', stacktrace: {frames: [{filename: 'src/app.js', function: 'main', lineNo: 12, inApp: true}, {filename: 'src/lib.js', function: 'fail', lineNo: 40, inApp: true}]}}]},
+  suspectCommit: null, codeLocation: null, suggestedActions: [{reason: 'a hint for a model'}], sideQuests: [], ...over});
+const detailsByShortId = (over = {}) => (args) => { const n = Number(/^CH-E2E-(\d+)$/.exec(args.issueId)[1]); return details(n, over[n]); };
+const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'shortId', 'title', 'users'];
+
+test('each issue: the listed fields only, its level and in-app frames, the link rebuilt from the org and the short id', async () => {
+  const ctx = fakeCtx(routes({search_issues: search([item(1), item(2, {occurrences: 9, assignedTo: 'ch-e2e-dev'})]), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations', 'search_issues', 'get_issue_details', 'get_issue_details']);
+  assert.deepStrictEqual(ctx.calls[2].args, {organizationSlug: ORG, regionUrl: US, issueId: 'CH-E2E-1'});
+  assert.deepStrictEqual(Object.keys(r.output).sort(), ['coverage', 'issues', 'org', 'window']);
+  assert.strictEqual(r.output.issues.length, 2);
+  for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
+  assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-E2E-2', link: `https://${ORG}.sentry.io/issues/CH-E2E-2`, title: 'Fixture error 2', culprit: 'app.handler',
+    count: 9, users: 1, firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error',
+    frames: [{file: 'src/lib.js', function: 'fail', line: 40}, {file: 'src/app.js', function: 'main', line: 12}]});
+  assert.deepStrictEqual(r.output.coverage, {issuesListed: 2, calls: 4, deadlineHit: false, notChecked: []});
+  assertSchema(r.output);
+  // nothing Sentry wrote for a model, and no person's address or place, leaves
+  const text = JSON.stringify(r.output);
+  for (const s of ['a hint for a model', 'someone@example.invalid', 'Nowhere', 'sentry.invalid', 'seer', 'environment']) assert.ok(!text.includes(s), s);
+});
+
+test('at most 10 issues from a longer list, 12 calls at most', async () => {
+  const ctx = fakeCtx(routes({search_issues: search(Array.from({length: 15}, (_, n) => item(n + 1))), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.strictEqual(r.output.coverage.issuesListed, 10);
+  assert.strictEqual(r.output.issues.length, 10);
+  assert.strictEqual(ctx.calls.length, 12);
+  assert.strictEqual(r.output.coverage.calls, 12);
+  assertSchema(r.output);
+});
+
+test('past notAfter between details: the rest are not read, and each is said', async () => {
+  let t = T0;
+  clock.now = () => t;
+  const ctx = fakeCtx(routes({search_issues: search([item(1), item(2), item(3)]), get_issue_details: (args) => { t = T0 + 1001; return detailsByShortId()(args); }}), {settings: SETTINGS});
+  const r = await recentIssues(input({notAfter: T0 + 1000}), ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations', 'search_issues', 'get_issue_details']);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-1']);
+  assert.deepStrictEqual(r.output.coverage, {issuesListed: 3, calls: 3, deadlineHit: true,
+    notChecked: [{shortId: 'CH-E2E-2', what: 'not read before the cutoff'}, {shortId: 'CH-E2E-3', what: 'not read before the cutoff'}]});
+  assertSchema(r.output);
+});
+
+test('an issue whose fields or details can\'t be used is not checked, and said; the others are read', async () => {
+  const over = {
+    1: {event: {tags: [{key: 'level', value: 'critical'}]}},
+    2: {issue: {shortId: 'CH-E2E-99'}},
+    3: {issue: null}
+  };
+  const ctx = fakeCtx(routes({
+    search_issues: search([item(1), item(2), item(3), item(4), item(5), item(6, {shortId: 'ch-e2e-6'}), item(7, {occurrences: '3'}), item(8, {lastSeen: 'yesterday'})]),
+    get_issue_details: (args) => (args.issueId === 'CH-E2E-4' ? refused(JSON.stringify({status: 403})) : detailsByShortId(over)(args))
+  }), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-5']);
+  assert.deepStrictEqual(r.output.coverage.notChecked, [
+    {shortId: 'CH-E2E-1', what: 'its level couldn\'t be read'},
+    {shortId: 'CH-E2E-2', what: 'an answer this module can\'t read'},
+    {shortId: 'CH-E2E-3', what: 'an answer this module can\'t read'},
+    {shortId: 'CH-E2E-4', what: 'Sentry refused its details (scope)'},
+    {shortId: null, what: 'an answer this module can\'t read'},
+    {shortId: 'CH-E2E-7', what: 'an answer this module can\'t read'},
+    {shortId: 'CH-E2E-8', what: 'an answer this module can\'t read'}
+  ]);
+  assertSchema(r.output);
+  // details only for the issues whose search fields were read
+  assert.deepStrictEqual(ctx.calls.filter((c) => c.tool === 'get_issue_details').map((c) => c.args.issueId), ['CH-E2E-1', 'CH-E2E-2', 'CH-E2E-3', 'CH-E2E-4', 'CH-E2E-5']);
+});
+
+test('a search answer without a list of issues is refused', async () => {
+  const ctx = fakeCtx(routes({search_issues: result({issues: null})}), {settings: SETTINGS});
+  await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'REMOTE_ANSWER_INVALID');
+});
+
+test('an issue in a project not asked for is left out; one without a project is not checked', () => {
+  assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: 'ch-e2e-other'}), ORG, ['ch-e2e-api']), {outside: true});
+  assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: undefined}), ORG, ['ch-e2e-api']), {shortId: 'CH-E2E-1', notChecked: 'an answer this module can\'t read'});
+});
+
+test('frames: the last exception\'s in-app frames, innermost first, at most 5, as {file, function, line}', () => {
+  const f = (n, inApp = true) => ({filename: `src/f${n}.js`, function: `fn${n}`, lineNo: n, inApp, vars: {secret: 'x'}, absPath: '/home/someone/src'});
+  const details = {event: {exceptions: [{stacktrace: {frames: [f(90)]}}, {stacktrace: {frames: [f(1), f(2, false), f(3), f(4), f(5), f(6), f(7), f(8, 'true')]}}]}};
+  assert.deepStrictEqual(issues.framesOf(details), [7, 6, 5, 4, 3].map((n) => ({file: `src/f${n}.js`, function: `fn${n}`, line: n})));
+  assert.deepStrictEqual(issues.framesOf({event: {exceptions: [{stacktrace: {frames: [{filename: 'a.js', function: null, lineNo: 0, inApp: true}, {filename: '', inApp: true}, {function: 'x', inApp: true}]}}]}}),
+    [{file: 'a.js', function: null, line: null}]);
+  for (const d of [null, {}, {event: null}, {event: {exceptions: null}}, {event: {exceptions: [{stacktrace: null}]}}]) assert.deepStrictEqual(issues.framesOf(d), []);
+  assert.deepStrictEqual(issues.framesOf({event: {exceptions: [{stacktrace: {frames: [{filename: 'x'.repeat(513), inApp: true}]}}]}}), []);
+});
+
+test('level: one tag keyed level with a known value, else none', () => {
+  const ev = (tags) => ({event: {tags}});
+  assert.strictEqual(issues.levelOf(ev([{key: 'environment', value: 'test'}, {key: 'level', value: 'error'}])), 'error');
+  for (const d of [ev([]), ev([{key: 'level', value: 'critical'}]), ev([{key: 'level', value: 'error'}, {key: 'level', value: 'fatal'}]), ev(null), {}, null]) {
+    assert.strictEqual(issues.levelOf(d), null);
+  }
+});
+
+test('the org check, pure: exactly one own entry, US region, the org\'s own host', () => {
+  assert.strictEqual(issues.orgSupported({organizations: [ownOrg]}, ORG), true);
+  assert.strictEqual(issues.orgSupported({organizations: [ownOrg, {...ownOrg, slug: 'ch-e2e-other'}]}, ORG), true);
+  assert.strictEqual(issues.orgSupported({organizations: [{...ownOrg, webUrl: 'https://ch-e2e-org.sentry.io.example.invalid'}]}, ORG), false);
+  assert.strictEqual(issues.orgSupported(null, ORG), false);
+});
+
+// review of 3389383 (code-review medium), each finding pinned
+test('a details call that fails or answers unread loses only that issue; the others are kept', async () => {
+  const ctx = fakeCtx(routes({
+    search_issues: search([item(1), item(2), item(3)]),
+    get_issue_details: (args) => (args.issueId === 'CH-E2E-1' ? new Error('fixture: connection reset')
+      : args.issueId === 'CH-E2E-2' ? {content: [{type: 'text', text: 'no structured part'}]} : detailsByShortId()(args))
+  }), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-3']);
+  assert.deepStrictEqual(r.output.coverage.notChecked, [{shortId: 'CH-E2E-1', what: 'its details couldn\'t be read'}, {shortId: 'CH-E2E-2', what: 'its details couldn\'t be read'}]);
+  assertSchema(r.output);
+});
+
+test('an item without a readable project is not checked, never left out unsaid', async () => {
+  const ctx = fakeCtx(routes({search_issues: search([item(1, {projectSlug: undefined}), item(2, {projectSlug: {slug: 'ch-e2e-api'}}), item(3, {projectSlug: 'ch-e2e-other'})])}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(r.output.coverage.notChecked, [{shortId: 'CH-E2E-1', what: 'an answer this module can\'t read'}, {shortId: 'CH-E2E-2', what: 'an answer this module can\'t read'}]);
+  assert.strictEqual(r.output.coverage.issuesListed, 2);
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations', 'search_issues']);
+});
+
+test('an issue listed twice is read once and listed once', async () => {
+  const ctx = fakeCtx(routes({search_issues: search([item(1), item(1), item(2)]), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-1', 'CH-E2E-2']);
+  assert.deepStrictEqual(ctx.calls.filter((c) => c.tool === 'get_issue_details').map((c) => c.args.issueId), ['CH-E2E-1', 'CH-E2E-2']);
+  assert.strictEqual(r.output.coverage.issuesListed, 2);
+});
+
+test('an org answer without its structured part gets the cleared refusal too', async () => {
+  for (const answer of [{content: [{type: 'text', text: 'no structured part'}]}, {content: [], structuredContent: null}]) {
+    const ctx = fakeCtx(routes({find_organizations: answer}), {settings: SETTINGS});
+    await assert.rejects(recentIssues(input(), ctx), (e) => e.code === 'ORG_NOT_SUPPORTED' && e.message === `ORG_NOT_SUPPORTED: ${ORG_REFUSAL}`);
+    assert.strictEqual(ctx.calls.length, 1);
+  }
+});
+
+test('notAfter already past: no call at all', async () => {
+  const ctx = fakeCtx(routes(), {settings: SETTINGS});
+  const r = await recentIssues(input({notAfter: T0 - 1}), ctx);
+  assert.strictEqual(ctx.calls.length, 0);
+  assert.deepStrictEqual(r.output.coverage, {issuesListed: 0, calls: 0, deadlineHit: true, notChecked: []});
+  assertSchema(r.output);
+});
+
+test('issuesListed counts the issues in the projects asked: issues and notChecked add up to it', async () => {
+  const list = [item(1), item(2, {projectSlug: 'ch-e2e-other'}), item(3, {occurrences: -1}), item(4)];
+  const ctx = fakeCtx(routes({search_issues: search(list), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.strictEqual(r.output.coverage.issuesListed, 3);
+  assert.strictEqual(r.output.issues.length + r.output.coverage.notChecked.length, 3);
+});
+
+test('the counts are said as Sentry\'s, with no claim about the window', () => {
+  const s = require('../schema.json').sentryService.recentIssues.output.properties.issues.items.properties;
+  const api = JSON.stringify(require('../api.json'));
+  for (const t of [s.count.title, s.users.title, api]) assert.ok(!/in the window|over the window/.test(t), t.slice(0, 80));
+});
+
+test('the short id shape: a prefix of up to 50 (letters, digits, - and _) and a suffix after the last -', () => {
+  const ok = ['CH-E2E-1', 'CH_E2E-1F', 'A-0', `A${'B'.repeat(49)}-ZZ12`, 'APP-1F2G3H4J5K6L'];
+  const bad = ['CHE2E', 'CH-E2E-', '-CH-1', 'ch-e2e-1', 'CH-E2E-1f', `A${'B'.repeat(50)}-1`, 'CH E2E-1', 'APP-1F2G3H4J5K6L7', 'CH-E2E-_'];
+  for (const shortId of ok) assert.ok(issues.itemOf(item(1, {shortId}), ORG, ['ch-e2e-api']).issue != null, shortId);
+  for (const shortId of bad) assert.deepStrictEqual(issues.itemOf(item(1, {shortId}), ORG, ['ch-e2e-api']), {shortId: null, notChecked: 'an answer this module can\'t read'}, shortId);
+  const pattern = new RegExp(require('../schema.json').sentryService.recentIssues.output.properties.issues.items.properties.shortId.pattern);
+  for (const shortId of ok) assert.ok(pattern.test(shortId), shortId);
+  for (const shortId of bad) assert.ok(!pattern.test(shortId), shortId);
+});
