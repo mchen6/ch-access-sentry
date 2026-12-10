@@ -288,7 +288,10 @@ test('issuesListed counts the issues in the projects asked: issues and notChecke
 test('the counts are said as Sentry\'s, with no claim about the window', () => {
   const s = require('../schema.json').sentryService.recentIssues.output.properties.issues.items.properties;
   const api = JSON.stringify(require('../api.json'));
-  for (const t of [s.count.title, s.users.title, api]) assert.ok(!/in the window|over the window/.test(t), t.slice(0, 80));
+  for (const t of [s.count.title, s.users.title]) assert.ok(!/window|days/.test(t), t);
+  // (the window filters which issues are listed; the counts are never said to cover it)
+  assert.ok(api.includes('Sentry\'s event and user counts,'));
+  assert.ok(!/counts?[^.,;:]*\b(in|over|for|during) the (window|days|period)/.test(api));
 });
 
 test('the short id shape: a prefix of up to 50 (letters, digits, - and _) and a suffix after the last -', () => {
