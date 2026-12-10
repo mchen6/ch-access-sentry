@@ -34,14 +34,14 @@ test('the table holds the read tools only, and the manifest declares exactly the
 
 test('update_issue is refused before any call', async () => {
   const ctx = fakeCtx(anyAnswer);
-  await assert.rejects(remote.request(ctx, 'update_issue', {organizationSlug: 'ch-e2e-org', issueId: 'CH-1', status: 'resolved'}),
+  await assert.rejects(remote.request(ctx, 'update_issue', {organizationSlug: 'acme-example', issueId: 'CH-1', status: 'resolved'}),
     (e) => e.code === 'TOOL_NOT_IN_TABLE');
   assert.strictEqual(ctx.calls.length, 0);
 });
 
 test('get_event_stacktrace is refused before any call (get_issue_details carries the frames)', async () => {
   const ctx = fakeCtx(anyAnswer);
-  await assert.rejects(remote.request(ctx, 'get_event_stacktrace', {organizationSlug: 'ch-e2e-org', regionUrl: 'https://us.sentry.io', issueId: 'CH-E2E-1'}),
+  await assert.rejects(remote.request(ctx, 'get_event_stacktrace', {organizationSlug: 'acme-example', regionUrl: 'https://us.sentry.io', issueId: 'CH-E2E-1'}),
     (e) => e.code === 'TOOL_NOT_IN_TABLE');
   assert.strictEqual(ctx.calls.length, 0);
 });
@@ -58,9 +58,9 @@ test('every tool the server offers outside the table is refused before any call'
 
 test('a tool in the table goes out with exactly its keys; any other key or a missing one is refused before the call', async () => {
   const args = {
-    find_organizations: {query: 'ch-e2e-org'},
-    search_issues: {organizationSlug: 'ch-e2e-org', regionUrl: 'https://us.sentry.io', query: 'is:unresolved', limit: 10, sort: 'freq', period: '14d'},
-    get_issue_details: {organizationSlug: 'ch-e2e-org', regionUrl: 'https://us.sentry.io', issueId: 'CH-E2E-1'}
+    find_organizations: {query: 'acme-example'},
+    search_issues: {organizationSlug: 'acme-example', regionUrl: 'https://us.sentry.io', query: 'is:unresolved', limit: 10, sort: 'freq', period: '14d'},
+    get_issue_details: {organizationSlug: 'acme-example', regionUrl: 'https://us.sentry.io', issueId: 'CH-E2E-1'}
   };
   assert.deepStrictEqual(Object.keys(args).sort(), TABLE);
   for (const t of TABLE) {
@@ -85,7 +85,7 @@ test('a tool in the table goes out with exactly its keys; any other key or a mis
 });
 
 test('search_issues\' period goes out only as one of the four the module maps to; any other is refused before the call', async () => {
-  const base = {organizationSlug: 'ch-e2e-org', regionUrl: 'https://us.sentry.io', query: 'is:unresolved', limit: 10, sort: 'freq'};
+  const base = {organizationSlug: 'acme-example', regionUrl: 'https://us.sentry.io', query: 'is:unresolved', limit: 10, sort: 'freq'};
   for (const period of ['24h', '7d', '14d', '30d']) {
     const ok = fakeCtx(anyAnswer);
     await remote.request(ok, 'search_issues', {...base, period});
