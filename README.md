@@ -18,7 +18,8 @@ with the reason.
 ## Settings and token
 
 - `sentryOrg` (required): the slug of the sentry.io organization to read. Until it is set, no Sentry tool is called:
-  the runtime refuses the call, or the module's load.
+  the runtime refuses the call, or the module's load. Removing it stops new calls; a call already under way, or a task
+  for up to 24 hours, finishes with the organization it started with.
 - The token is a Sentry personal token with only `org:read`, `project:read` and `event:read`, which the runtime sends
   as `SENTRY_TOKEN`.
 
