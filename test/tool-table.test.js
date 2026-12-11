@@ -22,7 +22,7 @@ test('the table holds the read tools only, and the manifest declares exactly the
   assert.strictEqual(remotes.length, 1);
   assert.deepStrictEqual(remotes[0].tools.slice().sort(), TABLE);
   assert.strictEqual(remotes[0].name, remote.REMOTE);
-  // the header form every step 0 probe used against Sentry's server
+  // the credential goes as Sentry's server takes it: SENTRY_TOKEN, in the Authorization header, with the Sentry-Bearer scheme
   assert.deepStrictEqual(remotes[0].credential, {env: 'SENTRY_TOKEN', header: 'Authorization', scheme: 'Sentry-Bearer'});
   // (the manifest's url is the product's own: checked for its form, not restated here)
   const u = new URL(remotes[0].url);
