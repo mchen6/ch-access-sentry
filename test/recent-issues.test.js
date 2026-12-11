@@ -390,7 +390,7 @@ test('more shapes pinned: short ids, the org check, the setting', async () => {
   await assert.rejects(recentIssues(input(), none), (e) => e.code === 'SETTING_REJECTED');
 });
 
-test('an in-app frame with filename null is skipped, and so is a frame with inApp null; absent or other types stay unreadable', () => {
+test('an in-app frame with filename null is skipped, and so is a frame with inApp null; other types stay unreadable', () => {
   const frame = {filename: 'src/app.js', function: 'main', lineNo: 1, inApp: true};
   const ex = (frames) => ({event: {exceptions: [{stacktrace: {frames}}]}});
   const kept = [{file: 'src/app.js', function: 'main', line: 1}];
@@ -399,12 +399,27 @@ test('an in-app frame with filename null is skipped, and so is a frame with inAp
   assert.deepStrictEqual(issues.framesOf(ex([{filename: 'node_modules/x.js', function: 'f', lineNo: 2, inApp: null}, frame])), kept);
   assert.deepStrictEqual(issues.framesOf(ex([{filename: 7, inApp: null}, frame])), kept);
   assert.deepStrictEqual(issues.framesOf(ex([{...frame, filename: null}])), []);
-  // not null: still unreadable
-  const {inApp, ...noInApp} = frame;
-  const {filename, ...noFile} = frame;
-  for (const f of [noInApp, {...frame, inApp: 0}, {...frame, inApp: 'true'}, noFile, {...frame, filename: ''}, {...frame, filename: 7}]) {
+  // another type: still unreadable (no key at all is none: the row below)
+  for (const f of [{...frame, inApp: 0}, {...frame, inApp: 'true'}, {...frame, filename: ''}, {...frame, filename: 7}]) {
     assert.strictEqual(issues.framesOf(ex([frame, f])), null, JSON.stringify(f));
   }
+});
+
+// Sentry's MCP server leaves a frame's field with no value out: no inApp key on a frame not marked in-app, no filename
+// key on a frame with none. Missing is read as none, as null is; another type still can't be read
+test('a frame with no inApp key is not in-app, and an in-app frame with no filename key is skipped; the rest stay', () => {
+  const frame = {filename: 'src/app.js', function: 'main', lineNo: 1, inApp: true};
+  const ex = (frames) => ({event: {exceptions: [{stacktrace: {frames}}]}});
+  const kept = [{file: 'src/app.js', function: 'main', line: 1}];
+  assert.deepStrictEqual(issues.framesOf(ex([{filename: 'node_modules/x.js', function: 'f', lineNo: 2}, frame])), kept);
+  assert.deepStrictEqual(issues.framesOf(ex([{function: 'f'}, frame])), kept, 'a library frame with no field but its function');
+  assert.deepStrictEqual(issues.framesOf(ex([frame, {function: 'anonymous', lineNo: 3, inApp: true}])), kept);
+  assert.deepStrictEqual(issues.framesOf(ex([{inApp: true}])), []);
+  // an in-app frame with an absPath and no filename: a path this module never reads, so the stack can't be read
+  assert.strictEqual(issues.framesOf(ex([frame, {absPath: '/srv/app/dist/main.js', function: 'boot', lineNo: 4, inApp: true}])), null);
+  assert.strictEqual(issues.framesOf(ex([frame, {filename: null, absPath: '/srv/app/dist/main.js', inApp: true}])), null);
+  // what the server writes on an in-app frame beside these (absPath, module, contextLine, vars) is never read
+  assert.deepStrictEqual(issues.framesOf(ex([{...frame, absPath: '/home/someone/src/app.js', module: 'app', contextLine: 'x', vars: {secret: 'x'}}])), kept);
 });
 
 test('the module\'s own table errors pass through the org read and the details read, never as an org refusal', async () => {
