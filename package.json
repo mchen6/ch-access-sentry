@@ -37,6 +37,7 @@
       "sentryOrg": {
         "type": "string",
         "maxLength": 50,
+        "required": true,
         "title": "Sentry organization",
         "description": "The slug of the sentry.io organization to read issues from."
       }
