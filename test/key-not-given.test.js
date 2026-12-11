@@ -97,9 +97,10 @@ function build(home) {
   const packs = path.join(home, 'packs');
   fs.mkdirSync(packs);
   // the files npm packs, copied as they are (npm through node, so it runs on Windows too; no tar)
-  const npm = process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath]] : ['npm', []];
-  const packed = spawnSync(npm[0], [...npm[1], 'pack', '--dry-run', '--json', '--ignore-scripts'], {cwd: REPO, encoding: 'utf8', shell: !process.env.npm_execpath && process.platform === 'win32'});
-  assert.strictEqual(packed.status, 0, packed.stderr);
+  const cli = /npm-cli\.c?js$/.test(process.env.npm_execpath || '') ? process.env.npm_execpath : null;
+  const npm = cli ? [process.execPath, [cli]] : ['npm', []];
+  const packed = spawnSync(npm[0], [...npm[1], 'pack', '--dry-run', '--json', '--ignore-scripts'], {cwd: REPO, encoding: 'utf8', shell: !cli && process.platform === 'win32'});
+  assert.strictEqual(packed.status, 0, packed.error ? String(packed.error) : packed.stderr);
   const part = path.join(packs, 'ch-access-sentry');
   for (const {path: f} of JSON.parse(packed.stdout)[0].files) {
     fs.mkdirSync(path.dirname(path.join(part, f)), {recursive: true});
@@ -135,9 +136,11 @@ function build(home) {
 
 test('the module\'s code in its worker is not given the token; the runtime sends it to Sentry', {timeout: 120000}, async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ch-access-sentry-key-'));
-  const sentry = await standIn();
+  let sentry = null;
   let child = null;
+  let done = null;
   try {
+    sentry = await standIn();
     const {packs, part, sc} = build(home);
     const allowance = path.join(home, 'remote-credentials.json');
     fs.writeFileSync(allowance, JSON.stringify({[ORIGIN]: [CREDENTIAL.env]}));
@@ -148,9 +151,20 @@ test('the module\'s code in its worker is not given the token; the runtime sends
       '--modulesRoot', packs, '--loadModule', sc, '--partDir', part, '--requestTimeout', '30',
       '--remoteCredentials', allowance, '--moduleSettings', settings, '--remoteOriginMap', `${ORIGIN}=http://127.0.0.1:${sentry.port}`],
     {env: {...process.env, [CREDENTIAL.env]: TOKEN, COUNTINGHOUSE_ACCEPTANCE: '1'}, stdio: ['pipe', 'pipe', 'pipe']});
+    done = new Promise((resolve) => { child.once('close', resolve); child.once('error', resolve); });
     let err = '';
     let partial = '';
     const waiting = new Map();
+    let gone = null; // why the runtime can't answer any more, once it can't: every request waiting or made after fails with it
+    const failAll = (e) => {
+      gone = gone || e;
+      for (const settle of waiting.values()) settle(null, gone);
+      waiting.clear();
+    };
+    child.on('error', (e) => failAll(new Error(`the runtime could not run: ${e.message}`)));
+    child.stdin.on('error', (e) => failAll(new Error(`writing to the runtime failed (${e.code}): ${err.slice(-2000)}`)));
+    // 'close' comes after stdout and stderr have ended, so an answer or a stack the runtime wrote is read first
+    child.once('close', (code, signal) => failAll(new Error(`the runtime exited (${code}, ${signal}): ${err.slice(-2000)}`)));
     child.stderr.on('data', (d) => { err += d; });
     child.stdout.on('data', (d) => {
       const lines = (partial + d).split('\n');
@@ -163,14 +177,17 @@ test('the module\'s code in its worker is not given the token; the runtime sends
     });
     let id = 1;
     const request = (method, params) => new Promise((resolve, reject) => {
+      if (gone != null) { reject(gone); return; }
       const n = id++;
-      const timer = setTimeout(() => reject(new Error(`no answer to ${method}: ${err.slice(-2000)}`)), 60000);
-      waiting.set(n, (m) => { clearTimeout(timer); resolve(m); });
+      const timer = setTimeout(() => { waiting.delete(n); reject(new Error(`no answer to ${method}: ${err.slice(-2000)}`)); }, 60000);
+      waiting.set(n, (m, e) => { clearTimeout(timer); if (e) reject(e); else resolve(m); });
       child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: n, method, params}) + '\n');
     });
     await request('initialize', {protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'key-probe', version: '0'}});
     child.stdin.write(JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}) + '\n');
-    const tools = (await request('tools/list', {})).result.tools.map((t) => t.name);
+    const listed = await request('tools/list', {});
+    assert.ok(listed.result != null, `${JSON.stringify(listed).slice(0, 800)} ${err.slice(-2000)}`);
+    const tools = listed.result.tools.map((t) => t.name);
     const name = tools.find((t) => /probe/.test(t));
     assert.ok(name != null, `no probe tool: ${JSON.stringify(tools)} ${err.slice(-2000)}`);
     const r = await request('tools/call', {name, arguments: {}});
@@ -188,14 +205,20 @@ test('the module\'s code in its worker is not given the token; the runtime sends
     // and the token is in none of them
     for (const where of ['env', 'settings', 'ctx', 'answer']) assert.ok(!NEEDLES.some((n) => out[where].includes(n)), `the token is in ${where} ${JSON.stringify(out.ways)}`);
   } finally {
-    if (child != null && child.exitCode == null) {
-      const exited = new Promise((resolve) => child.once('exit', resolve));
-      child.stdin.end();
-      child.kill();
-      await exited;
+    if (done != null) {
+      if (child.exitCode == null && child.signalCode == null) {
+        child.stdin.end();
+        child.kill();
+      }
+      // a runtime that doesn't stop on SIGTERM is killed, so the folder below is still removed
+      const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
+      await done;
+      clearTimeout(timer);
     }
-    sentry.server.closeAllConnections();
-    await new Promise((resolve) => sentry.server.close(resolve));
+    if (sentry != null) {
+      sentry.server.closeAllConnections();
+      await new Promise((resolve) => sentry.server.close(resolve));
+    }
     fs.rmSync(home, {recursive: true, force: true});
   }
 });
