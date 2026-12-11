@@ -1,12 +1,12 @@
 'use strict';
-// sentryOrg is required: until it is set, no Sentry tool is called. Shown on the package as packed, in the runtime
-// this repository pins (stdio, --workerThread, --moduleSandbox enforce), started both ways a module's settings reach
-// it, with sentryOrg left unset and a token the runtime would send: under --settingsFile (as ch-local starts it) a
-// call through a scenario is refused with SETTING_REQUIRED; under --moduleSettings (an operator's file) the module's
-// load is refused. Under --moduleSettings the stand-in Sentry receives no request at all. Under --settingsFile the
-// module loads, and the runtime lists the remote's tools with the token as it loads any remote (initialize, tools/list):
-// no Sentry tool is called; with sentryOrg set in the same file, the call reaches one. The remote's url is moved to an .invalid origin in the copy, whose calls go to the local
-// stand-in (--remoteOriginMap, an acceptance-run option).
+// sentryOrg is not required: unset, the module uses the only organization its token sees (find_organizations with no
+// argument). Shown on the package as packed, in the runtime this repository pins (stdio, --workerThread,
+// --moduleSandbox enforce), started both ways a module's settings reach it, with sentryOrg left unset and a token the
+// runtime would send: under --settingsFile (as ch-local starts it) and under --moduleSettings (an operator's file) the
+// module loads, and a call through a scenario reaches Sentry's find_organizations once, with no argument, and nothing
+// else when it sees two organizations; the scenario's caller gets that refusal's code with both names, across the hop.
+// With sentryOrg set in the same file, the call asks for that organization. The remote's url is moved to an .invalid
+// origin in the copy, whose calls go to the local stand-in (--remoteOriginMap, an acceptance-run option).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -31,10 +31,13 @@ const {ListToolsRequestSchema, CallToolRequestSchema} = require(path.join(SDK, '
 // Synthetic, built at run time.
 const TOKEN = ['fake', 'sentry', 'token', 'R'.repeat(40)].join('-');
 
-// Sentry's MCP server, stateless, one transport per request: every request's JSON-RPC method is kept, and a tool
-// call is answered with an empty list.
+// Sentry's MCP server, stateless, one transport per request: every request's JSON-RPC method is kept, and every tool
+// call's name and arguments; find_organizations answers the organizations given, any other tool an empty list.
+const ORGS_SEEN = [{slug: 'acme-example', regionUrl: 'https://us.sentry.io', webUrl: 'https://acme-example.sentry.io'},
+  {slug: 'beta-example', regionUrl: 'https://us.sentry.io', webUrl: 'https://beta-example.sentry.io'}];
 function standIn() {
   const requests = [];
+  const calls = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -45,7 +48,12 @@ function standIn() {
       try {
         const mcp = new Server({name: 'sentry-stand-in', version: '0'}, {capabilities: {tools: {}}});
         mcp.setRequestHandler(ListToolsRequestSchema, async () => ({tools: REMOTE.tools.map((name) => ({name, inputSchema: {type: 'object'}}))}));
-        mcp.setRequestHandler(CallToolRequestSchema, async () => ({content: [{type: 'text', text: '[]'}]}));
+        mcp.setRequestHandler(CallToolRequestSchema, async (call) => {
+          calls.push({name: call.params.name, arguments: call.params.arguments});
+          if (call.params.name !== 'find_organizations') return {content: [{type: 'text', text: '[]'}]};
+          const seen = {organizations: ORGS_SEEN, hasMore: false, nextCursor: null};
+          return {content: [{type: 'text', text: JSON.stringify(seen)}], structuredContent: seen};
+        });
         const transport = new StreamableHTTPServerTransport({sessionIdGenerator: undefined, enableJsonResponse: true});
         res.on('close', () => { transport.close(); mcp.close(); });
         await mcp.connect(transport);
@@ -56,7 +64,7 @@ function standIn() {
       }
     });
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({server, requests, port: server.address().port})));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({server, requests, calls, port: server.address().port})));
 }
 
 // The packed files (npm through node, so it runs on Windows too) with the remote moved, and a scenario that calls
@@ -178,29 +186,27 @@ async function withRuntime(flag, settings, body) {
 const chLocalSettings = (values) => ({version: 1, values});
 const issuesTool = (listed) => listed.result.tools.map((t) => t.name).find((t) => /issues/.test(t));
 
-test('under --settingsFile, as ch-local starts it, a call with sentryOrg unset is refused with SETTING_REQUIRED and no Sentry tool is called', {timeout: 120000}, async () => {
-  await withRuntime('--settingsFile', chLocalSettings({}), async (rt, sentry) => {
-    const listed = await rt.request('tools/list', {});
-    assert.ok(listed.result != null, `${JSON.stringify(listed).slice(0, 800)} ${rt.err().slice(-2000)}`);
-    const name = listed.result.tools.map((t) => t.name).find((t) => /issues/.test(t));
-    assert.ok(name != null, `no scenario tool: ${JSON.stringify(listed.result.tools.map((t) => t.name))} ${rt.err().slice(-2000)}`);
-    const r = await rt.request('tools/call', {name, arguments: {}});
-    const meta = r.result != null && r.result._meta != null ? r.result._meta : {};
-    assert.strictEqual(meta['countinghouse/code'], 'SETTING_REQUIRED', `${JSON.stringify(r).slice(0, 800)} ${rt.err().slice(-2000)}`);
-    // the module loaded and its remote's tools were listed, as for any remote; no Sentry tool was called
-    assert.ok(sentry.requests.includes('tools/list'), JSON.stringify(sentry.requests));
-    assert.ok(!sentry.requests.includes('tools/call'), JSON.stringify(sentry.requests));
-  });
+// A call with sentryOrg unset: Sentry is asked once, find_organizations with no argument; two organizations seen are
+// the module's refusal, its code and both names as the scenario's caller gets them, and nothing more is called.
+async function unsetCall(rt, sentry) {
+  const listed = await rt.request('tools/list', {});
+  assert.ok(listed.result != null && issuesTool(listed) != null, `${JSON.stringify(listed).slice(0, 800)} ${rt.err().slice(-2000)}`);
+  const r = await rt.request('tools/call', {name: issuesTool(listed), arguments: {}});
+  const meta = r.result != null && r.result._meta != null ? r.result._meta : {};
+  assert.strictEqual(meta['countinghouse/code'], 'ORG_NOT_CHOSEN', `${JSON.stringify(r).slice(0, 800)} ${rt.err().slice(-2000)}`);
+  const text = r.result.content.map((c) => c.text).join('\n');
+  assert.ok(text.includes('`acme-example`') && text.includes('`beta-example`'), text);
+  assert.deepStrictEqual(sentry.calls, [{name: 'find_organizations', arguments: {}}]);
+}
+
+test('under --settingsFile, as ch-local starts it, a call with sentryOrg unset asks Sentry for the organizations its token sees, and only that', {timeout: 120000}, async () => {
+  await withRuntime('--settingsFile', chLocalSettings({}), unsetCall);
 });
 
-test('under --moduleSettings, an operator\'s file that leaves sentryOrg unset refuses the module\'s load and nothing is sent to Sentry', {timeout: 120000}, async () => {
+test('under --moduleSettings, an operator\'s file that leaves sentryOrg unset loads the module, and the call asks for the organizations only', {timeout: 120000}, async () => {
   await withRuntime('--moduleSettings', {}, async (rt, sentry) => {
-    const listed = await rt.request('tools/list', {});
-    assert.ok(listed.result != null, `${JSON.stringify(listed).slice(0, 800)} ${rt.err().slice(-2000)}`);
-    // the runtime's own reason, from the load path, and the scenario that calls the module not served
-    assert.match(await rt.errMatching(/Module load failed/), /Module load failed: @countinghouse\/ch-access-sentry: its settings: required setting sentryOrg unset in --moduleSettings/);
-    assert.deepStrictEqual(listed.result.tools.map((t) => t.name).filter((t) => /issues/.test(t)), []);
-    assert.deepStrictEqual(sentry.requests, []);
+    assert.ok(!/Module load failed/.test(rt.err()), rt.err().slice(-2000));
+    await unsetCall(rt, sentry);
   });
 });
 
@@ -212,5 +218,6 @@ test('under --settingsFile, with sentryOrg set, the same call reaches Sentry\'s 
     const meta = r.result != null && r.result._meta != null ? r.result._meta : {};
     assert.notStrictEqual(meta['countinghouse/code'], 'SETTING_REQUIRED', JSON.stringify(r).slice(0, 800));
     assert.ok(sentry.requests.includes('tools/call'), `${JSON.stringify(sentry.requests)} ${JSON.stringify(r).slice(0, 800)}`);
+    assert.deepStrictEqual(sentry.calls[0], {name: 'find_organizations', arguments: {query: 'acme-example'}});
   });
 });

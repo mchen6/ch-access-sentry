@@ -37,9 +37,8 @@
       "sentryOrg": {
         "type": "string",
         "maxLength": 50,
-        "required": true,
         "title": "Sentry organization",
-        "description": "The slug of the sentry.io organization to read issues from."
+        "description": "The slug of the sentry.io organization to read issues from. Leave it unset if your Sentry key can see only one organization; that one is used."
       }
     },
     "remotes": [

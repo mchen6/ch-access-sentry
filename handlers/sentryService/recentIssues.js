@@ -4,19 +4,57 @@
 // takes: the org's unresolved issues last seen in the window, in the projects
 // asked, at most 10, each with the listed fields, its level and its in-app frames.
 //
+// The org is the sentryOrg setting's; with the setting unset (absent), the
+// only organization the token sees: find_organizations with no argument lists
+// them, and that answer is also the org check, so the calls are as many.
+// None seen, several, or a list with more pages: a refusal, and nothing more
+// is read (several: at most ORGS_SHOWN slug-shaped names, the rest counted).
+//
 // Calls, at most 12: find_organizations (the org check, first, and nothing
 // else is read when it fails), one search_issues, then get_issue_details for
 // each issue listed, in order, while the clock is at or before notAfter.
 const remote = require('../../lib/remote');
 const clock = require('../../lib/clock');
-const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, periodOf, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
+const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, orgList, periodOf, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 3;
 const MAX_DAYS = 30;
 
 // The refusal, verbatim.
-const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
+const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings, or the only one your Sentry key can see, isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
+
+// The refusals of an unset sentryOrg, verbatim. Several: the names shown (backquoted, `a`, `b` and `c`), then how
+// many more of a whole list, or "and others" of a list with more pages (never a count); the example is the first name.
+const ORGS_SHOWN = 5;
+const NOTHING_READ = 'Nothing was read from your issues, and nothing was written.';
+const NO_ORG = `${NOTHING_READ} Your Sentry key can't see any sentry.io organization. Check the key, or name the organization in ch-access-sentry's sentryOrg setting (\`ch-local settings set ch-access-sentry.sentryOrg\` followed by its slug).`;
+const NO_NAME = `${NOTHING_READ} Your Sentry key's organizations couldn't be narrowed to one, so none was picked. Name the one to read in ch-access-sentry's sentryOrg setting (\`ch-local settings set ch-access-sentry.sentryOrg\` followed by its slug).`;
+function severalOrgs(names, more, complete) {
+  const shown = names.map((n) => `\`${n}\``);
+  const tail = !complete ? 'others' : more > 0 ? `${more} more` : null;
+  const list = tail != null ? `${shown.join(', ')} and ${tail}` : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+  return `${NOTHING_READ} Your Sentry key can see more than one organization (${list}), so none was picked. Name the one to read in ch-access-sentry's sentryOrg setting, for example \`ch-local settings set ch-access-sentry.sentryOrg ${names[0]}\`.`;
+}
+
+// sentryOrg unset: the one org of find_organizations' whole list, or the refusal
+function pickOrg(ctx, body) {
+  const list = orgList(body);
+  if (list == null) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+  if (list.complete && list.orgs.length === 0) throw ctx.error('ORG_NOT_SEEN', NO_ORG);
+  if (list.complete && list.orgs.length === 1) {
+    const slug = list.orgs[0].slug;
+    if (typeof slug !== 'string' || !SLUG.test(slug)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+    return slug;
+  }
+  // (Sentry's text is shown only when slug-shaped, so already plain; any other entry is counted, never shown)
+  const names = [];
+  for (let i = 0; i < list.orgs.length && names.length < ORGS_SHOWN; i++) {
+    const slug = list.orgs[i].slug;
+    if (typeof slug === 'string' && SLUG.test(slug) && !names.includes(slug)) names.push(slug);
+  }
+  throw ctx.error('ORG_NOT_CHOSEN', names.length === 0 ? NO_NAME : severalOrgs(names, list.orgs.length - names.length, list.complete));
+}
 
 const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
 const refused = (ctx, status) => ctx.error('SENTRY_REFUSED', 'Sentry refused the read', {class: remote.classOf(status)});
@@ -25,8 +63,10 @@ const refused = (ctx, status) => ctx.error('SENTRY_REFUSED', 'Sentry refused the
 const ownTableError = (e) => e != null && (e.code === 'TOOL_NOT_IN_TABLE' || e.code === 'ARGUMENTS_NOT_IN_TABLE');
 
 module.exports = async (input, ctx) => {
-  const org = ctx.settings != null ? ctx.settings.sentryOrg : undefined;
-  if (typeof org !== 'string' || !SLUG.test(org)) throw ctx.error('SETTING_REJECTED', 'sentryOrg must be the slug of a sentry.io organization');
+  const setting = ctx.settings != null ? ctx.settings.sentryOrg : undefined;
+  const pick = setting === undefined;
+  let org = setting;
+  if (!pick && (typeof org !== 'string' || !SLUG.test(org))) throw ctx.error('SETTING_REJECTED', 'sentryOrg must be the slug of a sentry.io organization');
   const projects = input != null ? input.projects : undefined;
   if (!Array.isArray(projects) || projects.length < 1 || projects.length > MAX_PROJECTS || !projects.every((p) => typeof p === 'string' && SLUG.test(p))
     || new Set(projects).size !== projects.length) {
@@ -51,12 +91,14 @@ module.exports = async (input, ctx) => {
   // text never shows), except the module's own table errors, its bugs
   let o;
   try {
-    o = await read('find_organizations', {query: org});
+    o = await read('find_organizations', pick ? {} : {query: org});
   } catch (e) {
     if (ownTableError(e)) throw e;
     throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
   }
-  if (o.refused != null || !orgSupported(o.body, org)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+  if (o.refused != null) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+  if (pick) org = pickOrg(ctx, o.body);
+  if (!orgSupported(o.body, org)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
   if (late()) { coverage.deadlineHit = true; return answer([]); }
 
   // 2. one search: fixed parts only

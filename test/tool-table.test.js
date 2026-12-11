@@ -78,6 +78,8 @@ test('a tool in the table goes out with exactly its keys; any other key or a mis
     }
     const fewer = {...args[t]};
     delete fewer[Object.keys(fewer)[0]];
+    // (find_organizations with none left is its no-argument form: the test after this one)
+    if (t === 'find_organizations') continue;
     const ctx = fakeCtx(anyAnswer);
     await assert.rejects(remote.request(ctx, t, fewer), (e) => e.code === 'ARGUMENTS_NOT_IN_TABLE', `${t} -1`);
     assert.strictEqual(ctx.calls.length, 0, `${t} -1`);
@@ -109,4 +111,27 @@ test('the source names no tool of the server but the table\'s', () => {
     const text = fs.readFileSync(f, 'utf8');
     for (const t of outside) assert.ok(!new RegExp(`\\b${t}\\b`).test(text), `${path.relative(ROOT, f)} names ${t}`);
   }
+});
+
+test('find_organizations also goes out with no argument (every org the token sees, for an unset sentryOrg); no other tool does', async () => {
+  const ok = fakeCtx(anyAnswer);
+  await remote.request(ok, 'find_organizations', {});
+  assert.strictEqual(ok.calls.length, 1);
+  assert.deepStrictEqual(ok.calls[0].keys, []);
+  for (const t of TABLE.filter((x) => x !== 'find_organizations')) {
+    const ctx = fakeCtx(anyAnswer);
+    await assert.rejects(remote.request(ctx, t, {}), (e) => e.code === 'ARGUMENTS_NOT_IN_TABLE', t);
+    assert.strictEqual(ctx.calls.length, 0, t);
+  }
+  // a page's cursor is still not sent: a list with more pages is read as incomplete
+  const cursor = fakeCtx(anyAnswer);
+  await assert.rejects(remote.request(cursor, 'find_organizations', {cursor: 'x'}), (e) => e.code === 'ARGUMENTS_NOT_IN_TABLE');
+  assert.strictEqual(cursor.calls.length, 0);
+});
+
+test('sentryOrg is declared, not required: unset, the only organization the token sees is used', () => {
+  const s = pkg.countinghouse.settings;
+  assert.deepStrictEqual(Object.keys(s), ['sentryOrg']);
+  assert.deepStrictEqual(s.sentryOrg, {type: 'string', maxLength: 50, title: 'Sentry organization',
+    description: 'The slug of the sentry.io organization to read issues from. Leave it unset if your Sentry key can see only one organization; that one is used.'});
 });
