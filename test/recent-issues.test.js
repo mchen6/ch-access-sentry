@@ -206,9 +206,9 @@ test('an issue in a project not asked for is left out; one without a project is 
   assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: undefined}), ORG, ['ch-e2e-api']), {shortId: 'CH-E2E-1', notChecked: 'an answer this module can\'t read'});
 });
 
-test('frames: the last exception\'s in-app frames, innermost first, at most 5, as {file, function, line}', () => {
+test('frames: the raised exception\'s in-app frames (the first listed, its causes after it), innermost first, at most 5, as {file, function, line}', () => {
   const f = (n, inApp = true) => ({filename: `src/f${n}.js`, function: `fn${n}`, lineNo: n, inApp, vars: {secret: 'x'}, absPath: '/home/someone/src'});
-  const details = {event: {exceptions: [{stacktrace: {frames: [f(90)]}}, {stacktrace: {frames: [f(1), f(2, false), f(3), f(4), f(5), f(6), f(7), f(8, false)]}}]}};
+  const details = {event: {exceptions: [{stacktrace: {frames: [f(1), f(2, false), f(3), f(4), f(5), f(6), f(7), f(8, false)]}}, {stacktrace: {frames: [f(90)]}}]}};
   assert.deepStrictEqual(issues.framesOf(details), [7, 6, 5, 4, 3].map((n) => ({file: `src/f${n}.js`, function: `fn${n}`, line: n})));
   assert.deepStrictEqual(issues.framesOf({event: {exceptions: [{stacktrace: {frames: [{filename: 'a.js', function: null, inApp: true}]}}]}}), [{file: 'a.js', function: null, line: null}]);
   for (const d of [{}, {event: null}, {event: {exceptions: null}}, {event: {exceptions: [{stacktrace: null}]}}]) assert.deepStrictEqual(issues.framesOf(d), []);

@@ -130,7 +130,7 @@
                   "maxLength": 200
                 },
                 "frames": {
-                  "title": "in-app frames of the last exception, innermost first",
+                  "title": "in-app frames of the raised exception, innermost first",
                   "type": "array",
                   "maxItems": 5,
                   "items": {
