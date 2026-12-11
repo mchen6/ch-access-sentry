@@ -10,10 +10,10 @@ It reads sentry.io organizations in the US region only; an EU-region or self-hos
 
 `sentryService.recentIssues` takes `{projects, days, notAfter?}`: one to three project slugs, a window of 1 to 30 days
 up to now, and an optional time in ms after which no further issue is read. It answers the organization's unresolved
-issues last seen in the window, most frequent first, at most 10. Each issue has its short id, title, culprit, level,
-Sentry's event and user counts, when it was first and last seen, its assignee, its in-app stack frames, and a link
-built from the organization and the short id. An issue that couldn't be read is listed under `coverage.notChecked`
-with the reason.
+issues last seen in the window, most frequent first, at most 10. Each issue has its short id, its project (one of the
+projects asked), title, culprit, level, Sentry's event and user counts, when it was first and last seen, its assignee,
+its in-app stack frames, and a link built from the organization and the short id. An issue that couldn't be read is
+listed under `coverage.notChecked` with the reason.
 
 ## Settings and token
 

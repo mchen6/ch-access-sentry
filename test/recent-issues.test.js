@@ -128,7 +128,7 @@ const details = (n, over = {}) => result({
     exceptions: [{type: 'Error', value: 'fixture', stacktrace: {frames: [{filename: 'src/app.js', function: 'main', lineNo: 12, inApp: true}, {filename: 'src/lib.js', function: 'fail', lineNo: 40, inApp: true}]}}]},
   suspectCommit: null, codeLocation: null, suggestedActions: [{reason: 'a hint for a model'}], sideQuests: [], ...over});
 const detailsByShortId = (over = {}) => (args) => { const n = Number(/^CH-E2E-(\d+)$/.exec(args.issueId)[1]); return details(n, over[n]); };
-const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'shortId', 'title', 'users'];
+const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'shortId', 'title', 'users'];
 
 test('each issue: the listed fields only, its level and in-app frames, the link rebuilt from the org and the short id', async () => {
   const ctx = fakeCtx(routes({search_issues: search([item(1), item(2, {occurrences: 9, assignedTo: 'ch-e2e-dev'})]), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
@@ -139,7 +139,7 @@ test('each issue: the listed fields only, its level and in-app frames, the link 
   assert.strictEqual(r.output.issues.length, 2);
   for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
   assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-E2E-2', link: `https://${ORG}.sentry.io/issues/CH-E2E-2`, title: 'Fixture error 2', culprit: 'app.handler',
-    count: 9, users: 1, firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error',
+    count: 9, users: 1, firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error', project: 'ch-e2e-api',
     frames: [{file: 'src/lib.js', function: 'fail', line: 40}, {file: 'src/app.js', function: 'main', line: 12}]});
   assert.deepStrictEqual(r.output.coverage, {issuesListed: 2, calls: 4, deadlineHit: false, notChecked: []});
   assertSchema(r.output);
@@ -273,6 +273,16 @@ test('notAfter already past: no call at all', async () => {
   const r = await recentIssues(input({notAfter: T0 - 1}), ctx);
   assert.strictEqual(ctx.calls.length, 0);
   assert.deepStrictEqual(r.output.coverage, {issuesListed: 0, calls: 0, deadlineHit: true, notChecked: []});
+  assertSchema(r.output);
+});
+
+test('each issue says its Sentry project, one of the projects asked', async () => {
+  const list = [item(1), item(2, {projectSlug: 'ch-e2e-web'}), item(3, {projectSlug: 'other-example'})];
+  const ctx = fakeCtx(routes({search_issues: search(list), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+  const r = await recentIssues(input({projects: ['ch-e2e-api', 'ch-e2e-web']}), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => [i.shortId, i.project]), [['CH-E2E-1', 'ch-e2e-api'], ['CH-E2E-2', 'ch-e2e-web']]);
+  assert.strictEqual(r.output.coverage.issuesListed, 2);
+  assert.deepStrictEqual(r.output.coverage.notChecked, []);
   assertSchema(r.output);
 });
 

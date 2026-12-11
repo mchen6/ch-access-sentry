@@ -71,6 +71,11 @@
                   "type": "string",
                   "pattern": "^[A-Z0-9][A-Z0-9_-]{0,49}-[0-9A-Z]{1,12}$"
                 },
+                "project": {
+                  "title": "the Sentry project the issue is in: one of the projects asked",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,49}$"
+                },
                 "link": {
                   "title": "built from the organization and the short id, never taken from Sentry",
                   "type": "string"
@@ -162,6 +167,7 @@
               },
               "required": [
                 "shortId",
+                "project",
                 "link",
                 "title",
                 "culprit",
