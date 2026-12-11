@@ -338,6 +338,10 @@ test('an unreadable field is not checked, never read as none; null is Sentry\'s 
     assert.deepStrictEqual(issues.framesOf(d), [], JSON.stringify(d).slice(0, 60));
   }
   assert.deepStrictEqual(issues.framesOf(ex([{...frame, function: null, lineNo: null}])), [{file: 'src/app.js', function: null, line: null}]);
+  // a line number that is a number but no line (0, negative, a fraction, past a safe integer) reads as none, the frame kept
+  for (const lineNo of [0, -1, 1.5, 2 ** 60]) {
+    assert.deepStrictEqual(issues.framesOf(ex([{...frame, lineNo}])), [{file: 'src/app.js', function: 'main', line: null}], String(lineNo));
+  }
   // through the handler: the issue goes to notChecked
   const ctx = fakeCtx(routes({search_issues: search([item(1), item(2)]), get_issue_details: detailsByShortId({1: {event: {tags: [{key: 'level', value: 'error'}], exceptions: [{stacktrace: {frames: {}}}]}}})}), {settings: SETTINGS});
   const r = await recentIssues(input(), ctx);
