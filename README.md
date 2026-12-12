@@ -20,8 +20,9 @@ couldn't be read is listed under `coverage.notChecked` with the reason.
 
 - `sentryOrg` (optional): the slug of the sentry.io organization to read. The module reads the organization the
   sentryOrg setting names, or the only one your Sentry key can see. Left unset, with a key that sees no organization
-  or more than one, it reads nothing, and its answer says what to set. A change applies to new calls; a call already
-  under way, or a task for up to 24 hours, finishes with the organization it started with.
+  or more than one, it reads nothing, and its answer says what to set. A change to the setting applies to new calls; a
+  call already under way, or a task for up to 24 hours, keeps the setting it started with. Unset, each call reads
+  again which organizations the key sees.
 - The token is a Sentry personal token with only `org:read`, `project:read` and `event:read`, which the runtime sends
   as `SENTRY_TOKEN`.
 
