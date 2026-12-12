@@ -129,8 +129,16 @@
                   ],
                   "maxLength": 200
                 },
+                "releaseCommit": {
+                  "title": "the latest event's release when a full commit sha names it, else null",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[0-9a-f]{40}$"
+                },
                 "frames": {
-                  "title": "in-app frames of the last exception, innermost first",
+                  "title": "in-app frames of the raised exception, innermost first",
                   "type": "array",
                   "maxItems": 5,
                   "items": {
@@ -177,7 +185,8 @@
                 "firstSeen",
                 "lastSeen",
                 "assignedTo",
-                "frames"
+                "frames",
+                "releaseCommit"
               ],
               "additionalProperties": false
             }

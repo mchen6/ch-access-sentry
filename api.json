@@ -8,7 +8,7 @@
         "actionList": [
           {
             "name": "recentIssues",
-            "description": "The organization's unresolved Sentry issues last seen in the window asked (1 to 30 days up to now), in the projects asked, most frequent first, at most 10: each with its short id, its project, title, culprit, level, Sentry's event and user counts, first and last seen, assignee, in-app stack frames, and its link, rebuilt from the organization and the short id. The organization is the sentryOrg setting, a US-region sentry.io organization, checked before anything is read. An issue that couldn't be read, or wasn't read before notAfter, is listed in coverage with the reason.",
+            "description": "The organization's unresolved Sentry issues last seen in the window asked (1 to 30 days up to now), in the projects asked, most frequent first, at most 10: each with its short id, its project, title, culprit, level, Sentry's event and user counts, first and last seen, assignee, in-app stack frames, the commit its latest event's release is named after (only a full commit sha, else null), and its link, rebuilt from the organization and the short id. The organization is the sentryOrg setting, a US-region sentry.io organization, checked before anything is read. An issue that couldn't be read, or wasn't read before notAfter, is listed in coverage with the reason.",
             "input": {
               "schema": "/sentryService/recentIssues/input"
             },

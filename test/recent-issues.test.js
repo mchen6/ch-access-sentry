@@ -128,7 +128,7 @@ const details = (n, over = {}) => result({
     exceptions: [{type: 'Error', value: 'fixture', stacktrace: {frames: [{filename: 'src/app.js', function: 'main', lineNo: 12, inApp: true}, {filename: 'src/lib.js', function: 'fail', lineNo: 40, inApp: true}]}}]},
   suspectCommit: null, codeLocation: null, suggestedActions: [{reason: 'a hint for a model'}], sideQuests: [], ...over});
 const detailsByShortId = (over = {}) => (args) => { const n = Number(/^CH-E2E-(\d+)$/.exec(args.issueId)[1]); return details(n, over[n]); };
-const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'shortId', 'title', 'users'];
+const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'releaseCommit', 'shortId', 'title', 'users'];
 
 test('each issue: the listed fields only, its level and in-app frames, the link rebuilt from the org and the short id', async () => {
   const ctx = fakeCtx(routes({search_issues: search([item(1), item(2, {occurrences: 9, assignedTo: 'ch-e2e-dev'})]), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
@@ -139,7 +139,7 @@ test('each issue: the listed fields only, its level and in-app frames, the link 
   assert.strictEqual(r.output.issues.length, 2);
   for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
   assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-E2E-2', link: `https://${ORG}.sentry.io/issues/CH-E2E-2`, title: 'Fixture error 2', culprit: 'app.handler',
-    count: 9, users: 1, firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error', project: 'ch-e2e-api',
+    count: 9, users: 1, firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error', project: 'ch-e2e-api', releaseCommit: null,
     frames: [{file: 'src/lib.js', function: 'fail', line: 40}, {file: 'src/app.js', function: 'main', line: 12}]});
   assert.deepStrictEqual(r.output.coverage, {issuesListed: 2, calls: 4, deadlineHit: false, notChecked: []});
   assertSchema(r.output);
@@ -206,9 +206,9 @@ test('an issue in a project not asked for is left out; one without a project is 
   assert.deepStrictEqual(issues.itemOf(item(1, {projectSlug: undefined}), ORG, ['ch-e2e-api']), {shortId: 'CH-E2E-1', notChecked: 'an answer this module can\'t read'});
 });
 
-test('frames: the last exception\'s in-app frames, innermost first, at most 5, as {file, function, line}', () => {
+test('frames: the raised exception\'s in-app frames (the first listed, its causes after it), innermost first, at most 5, as {file, function, line}', () => {
   const f = (n, inApp = true) => ({filename: `src/f${n}.js`, function: `fn${n}`, lineNo: n, inApp, vars: {secret: 'x'}, absPath: '/home/someone/src'});
-  const details = {event: {exceptions: [{stacktrace: {frames: [f(90)]}}, {stacktrace: {frames: [f(1), f(2, false), f(3), f(4), f(5), f(6), f(7), f(8, false)]}}]}};
+  const details = {event: {exceptions: [{stacktrace: {frames: [f(1), f(2, false), f(3), f(4), f(5), f(6), f(7), f(8, false)]}}, {stacktrace: {frames: [f(90)]}}]}};
   assert.deepStrictEqual(issues.framesOf(details), [7, 6, 5, 4, 3].map((n) => ({file: `src/f${n}.js`, function: `fn${n}`, line: n})));
   assert.deepStrictEqual(issues.framesOf({event: {exceptions: [{stacktrace: {frames: [{filename: 'a.js', function: null, inApp: true}]}}]}}), [{file: 'a.js', function: null, line: null}]);
   for (const d of [{}, {event: null}, {event: {exceptions: null}}, {event: {exceptions: [{stacktrace: null}]}}]) assert.deepStrictEqual(issues.framesOf(d), []);
@@ -550,4 +550,24 @@ test('sentryOrg unset, an org answer that can\'t be read: today\'s org refusal, 
     await assert.rejects(run, (e) => e.code === 'ORG_NOT_SUPPORTED' && e.message === `ORG_NOT_SUPPORTED: ${ORG_REFUSAL}`);
     assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations']);
   }
+});
+
+// The release of the event the details show, when a full commit sha names it: its release tag's value, exactly 40
+// lower-case hex; any other release (a version, a short sha) is none and never leaves the module.
+const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+test('releaseCommit: the latest event\'s release when a full 40-hex commit sha names it, else none', async () => {
+  const ev = (tags) => ({event: {tags}});
+  assert.strictEqual(issues.releaseCommitOf(ev([{key: 'environment', value: 'test'}, {key: 'release', value: SHA}])), SHA);
+  for (const d of [ev([]), ev([{key: 'release', value: SHA.toUpperCase()}]), ev([{key: 'release', value: SHA.slice(0, 39)}]), ev([{key: 'release', value: `${SHA}0`}]),
+    ev([{key: 'release', value: SHA.slice(0, 7)}]), ev([{key: 'release', value: 'api@1.4.2'}]), ev([{key: 'release', value: ` ${SHA}`}]), ev([{key: 'release', value: [SHA]}]),
+    ev([{key: 'release', value: SHA}, {key: 'release', value: SHA}]), ev([{key: 'sentry:release', value: SHA}]), ev(null), {event: null}, {}, null]) {
+    assert.strictEqual(issues.releaseCommitOf(d), null, JSON.stringify(d));
+  }
+  // through the handler, on each issue
+  const tagged = (v) => ({event: {id: 'f'.repeat(32), tags: [{key: 'level', value: 'error'}, {key: 'release', value: v}], exceptions: []}});
+  const ctx = fakeCtx(routes({search_issues: search([item(1), item(2)]), get_issue_details: detailsByShortId({1: tagged(SHA), 2: tagged('api@1.4.2')})}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.releaseCommit), [SHA, null]);
+  assert.ok(!JSON.stringify(r.output).includes('api@1.4.2'));
+  assertSchema(r.output);
 });

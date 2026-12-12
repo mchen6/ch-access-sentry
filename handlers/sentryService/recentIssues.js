@@ -15,7 +15,7 @@
 // each issue listed, in order, while the clock is at or before notAfter.
 const remote = require('../../lib/remote');
 const clock = require('../../lib/clock');
-const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, orgList, periodOf, queryOf, levelOf, framesOf, itemOf} = require('../../lib/issues');
+const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, orgList, periodOf, queryOf, levelOf, releaseCommitOf, framesOf, itemOf} = require('../../lib/issues');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 3;
@@ -141,7 +141,7 @@ module.exports = async (input, ctx) => {
     if (level == null) { coverage.notChecked.push({shortId, what: 'its level couldn\'t be read'}); continue; }
     const frames = framesOf(d.body);
     if (frames == null) { coverage.notChecked.push({shortId, what: FIELD_UNREAD}); continue; }
-    issues.push({...r.issue, level, frames});
+    issues.push({...r.issue, level, frames, releaseCommit: releaseCommitOf(d.body)});
   }
   return answer(issues);
 };
