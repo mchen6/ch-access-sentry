@@ -542,6 +542,27 @@ test('sentryOrg unset, one org seen whose name is not slug-shaped (or not a name
   }
 });
 
+test('sentryOrg unset, notAfter already past: the org check alone picks the org, and the answer is the deadline answer, valid', async () => {
+  const ctx = fakeCtx(routes({find_organizations: listed([ownOrg])}), {settings: UNSET});
+  const r = await recentIssues(input({notAfter: T0 - 1}), ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations']);
+  assert.deepStrictEqual(ctx.calls[0].args, {});
+  assert.strictEqual(r.output.org, ORG);
+  assert.deepStrictEqual(r.output.issues, []);
+  assert.deepStrictEqual(r.output.coverage, {issuesListed: 0, calls: 1, deadlineHit: true, notChecked: []});
+  assertSchema(r.output);
+  // a pick refusal still refuses: nothing could be read anyway
+  const several = fakeCtx(routes({find_organizations: listed([ownOrg, other('beta-example')])}), {settings: UNSET});
+  await assert.rejects(recentIssues(input({notAfter: T0 - 1}), several), (e) => e.code === 'ORG_NOT_CHOSEN');
+  assert.deepStrictEqual(several.calls.map((c) => c.tool), ['find_organizations']);
+  // that one call failing or refused: the org refusal, never a guessed org, and no second try
+  for (const answer of [() => { throw new Error('socket hang up'); }, refused(JSON.stringify({status: 503}))]) {
+    const failing = fakeCtx(routes({find_organizations: answer}), {settings: UNSET});
+    await assert.rejects(recentIssues(input({notAfter: T0 - 1}), failing), (e) => e.code === 'ORG_NOT_SUPPORTED' && e.message === `ORG_NOT_SUPPORTED: ${ORG_REFUSAL}`);
+    assert.deepStrictEqual(failing.calls.map((c) => c.tool), ['find_organizations']);
+  }
+});
+
 test('sentryOrg unset, a list with more pages or a cursor is several, whatever it holds: the next page is never asked', async () => {
   for (const [list, more] of [[[ownOrg], {hasMore: true}], [[ownOrg], {nextCursor: 'c2'}], [[], {hasMore: true}], [[ownOrg, other('beta-example')], {hasMore: true, nextCursor: 'c2'}]]) {
     const {ctx, run} = await unsetRun(listed(list, more));

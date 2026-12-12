@@ -85,7 +85,8 @@ module.exports = async (input, ctx) => {
   const read = (tool, args) => { calls++; return remote.request(ctx, tool, args); };
   const coverage = {issuesListed: 0, calls: 0, deadlineHit: false, notChecked: []};
   const answer = (issues) => { coverage.calls = calls; return {output: {org, window, issues, coverage}}; };
-  if (late()) { coverage.deadlineHit = true; return answer([]); }
+  // (unset, the org check is the one call made even when late: the answer names its org, and the cutoff is said after it)
+  if (late() && !pick) { coverage.deadlineHit = true; return answer([]); }
 
   // 1. the org check, before anything else: any answer but the org's own US
   // entry is the one refusal, and so is any failure of the read (its own
