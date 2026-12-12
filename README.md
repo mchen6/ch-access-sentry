@@ -18,17 +18,19 @@ couldn't be read is listed under `coverage.notChecked` with the reason.
 
 ## Settings and token
 
-- `sentryOrg` (required): the slug of the sentry.io organization to read. Until it is set, no Sentry tool is called:
-  the runtime refuses the call, or the module's load. Removing it stops new calls; a call already under way, or a task
-  for up to 24 hours, finishes with the organization it started with.
+- `sentryOrg` (optional): the slug of the sentry.io organization to read. The module reads the organization the
+  sentryOrg setting names, or the only one your Sentry key can see. Left unset, with a key that sees no organization
+  or more than one, it reads nothing, and its answer says what to set. A change applies to new calls; a call already
+  under way, or a task for up to 24 hours, finishes with the organization it started with.
 - The token is a Sentry personal token with only `org:read`, `project:read` and `event:read`, which the runtime sends
   as `SENTRY_TOKEN`.
 
 ## What it calls
 
 Three of Sentry's MCP tools, each with a fixed set of arguments: `find_organizations` (the organization check, before
-anything else), `search_issues` (one search, built from fixed parts in Sentry's syntax) and `get_issue_details` (one
-per issue). Any other tool is refused before a call is made.
+anything else; with sentryOrg unset, sent with no argument, to list the organizations the key sees), `search_issues`
+(one search, built from fixed parts in Sentry's syntax) and `get_issue_details` (one per issue). Any other tool is
+refused before a call is made.
 
 ## License
 
