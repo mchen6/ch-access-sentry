@@ -44,7 +44,8 @@ function pickOrg(ctx, body) {
   if (list.complete && list.orgs.length === 0) throw ctx.error('ORG_NOT_SEEN', NO_ORG);
   if (list.complete && list.orgs.length === 1) {
     const slug = list.orgs[0].slug;
-    if (typeof slug !== 'string' || !SLUG.test(slug)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+    // (a name not slug-shaped, or none, is never picked and never shown: the no-name refusal, as among several)
+    if (typeof slug !== 'string' || !SLUG.test(slug)) throw ctx.error('ORG_NOT_CHOSEN', NO_NAME);
     return slug;
   }
   // (Sentry's text is shown only when slug-shaped, so already plain; any other entry is counted, never shown)
