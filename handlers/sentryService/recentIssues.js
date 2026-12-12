@@ -62,6 +62,14 @@ const refused = (ctx, status) => ctx.error('SENTRY_REFUSED', 'Sentry refused the
 
 // lib/remote.js's own refusals, thrown before any call: no remote text in them
 const ownTableError = (e) => e != null && (e.code === 'TOOL_NOT_IN_TABLE' || e.code === 'ARGUMENTS_NOT_IN_TABLE');
+// a remote call the runtime failed or refused (an error it issued: origin
+// 'runtime', as every CountinghouseError of its own; ctx.error's are 'module'):
+// its timeout is the part's own refusal; any other is passed on as it came
+const TIMEOUT = 'Sentry didn\'t answer in time: try again later.';
+const runtimeFailure = (e) => e != null && typeof e === 'object' && e.origin === 'runtime';
+// (this module's own, lib/remote.js: an answer without its structured part)
+const unreadAnswer = (e) => e != null && !runtimeFailure(e) && e.code === 'REMOTE_ANSWER_INVALID';
+const remoteFailure = (ctx, e) => (e.code === 'REMOTE_TIMEOUT' ? ctx.error('SENTRY_TIMEOUT', TIMEOUT) : e);
 
 module.exports = async (input, ctx) => {
   const setting = ctx.settings != null ? ctx.settings.sentryOrg : undefined;
@@ -88,23 +96,34 @@ module.exports = async (input, ctx) => {
   // (unset, the org check is the one call made even when late: the answer names its org, and the cutoff is said after it)
   if (late() && !pick) { coverage.deadlineHit = true; return answer([]); }
 
-  // 1. the org check, before anything else: any answer but the org's own US
-  // entry is the one refusal, and so is any failure of the read (its own
-  // text never shows), except the module's own table errors, its bugs
+  // 1. the org check, before anything else: an answer without the org's own
+  // US entry (an answer without its structured part too) is the region
+  // refusal; Sentry refusing the read is refused as the search's is; the
+  // runtime failing the call is said as such (above); the module's own table
+  // errors, its bugs, pass on
   let o;
   try {
     o = await read('find_organizations', pick ? {} : {query: org});
   } catch (e) {
     if (ownTableError(e)) throw e;
-    throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+    if (unreadAnswer(e)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+    if (runtimeFailure(e)) throw remoteFailure(ctx, e);
+    // a defence: in a runtime a remote call rejects only with errors the
+    // runtime issued. Anything else is refused unclassed, its text never shown
+    throw refused(ctx, null);
   }
-  if (o.refused != null) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
+  if (o.refused != null) throw refused(ctx, o.refused.status);
   if (pick) org = pickOrg(ctx, o.body);
   if (!orgSupported(o.body, org)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
   if (late()) { coverage.deadlineHit = true; return answer([]); }
 
   // 2. one search: fixed parts only
-  const s = await read('search_issues', {organizationSlug: org, regionUrl: REGION_URL, query: queryOf(projects, days), limit: MAX_ISSUES, sort: 'freq', period: periodOf(days)});
+  let s;
+  try {
+    s = await read('search_issues', {organizationSlug: org, regionUrl: REGION_URL, query: queryOf(projects, days), limit: MAX_ISSUES, sort: 'freq', period: periodOf(days)});
+  } catch (e) {
+    throw runtimeFailure(e) ? remoteFailure(ctx, e) : e;
+  }
   if (s.refused != null) throw refused(ctx, s.refused.status);
   if (!Array.isArray(s.body.issues)) throw ctx.error('REMOTE_ANSWER_INVALID', 'Sentry\'s search answered without a list of issues');
   const listed = s.body.issues.slice(0, MAX_ISSUES);
