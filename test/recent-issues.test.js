@@ -21,7 +21,7 @@ const ORG = 'acme-example';
 const SETTINGS = {sentryOrg: ORG};
 const T0 = Date.parse('2026-12-01T12:00:00Z');
 const US = 'https://us.sentry.io';
-const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings, or the only one your Sentry key can see, isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
+const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Only sentry.io organizations in the US region can be read, and the organization in your settings, or the only one your Sentry key can see, isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported.';
 
 const orgs = (list) => result({organizations: list, hasMore: false, nextCursor: null});
 const ownOrg = {slug: ORG, regionUrl: US, webUrl: `https://${ORG}.sentry.io`};
