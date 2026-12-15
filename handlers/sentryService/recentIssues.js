@@ -12,14 +12,16 @@
 //
 // Calls, at most 12: find_organizations (the org check, first, and nothing
 // else is read when it fails), one search_issues, then get_issue_details for
-// each issue listed, in order, while the clock is at or before notAfter.
+// each issue listed, DETAILS_AT_ONCE at a time, each started in the search's
+// order while the clock is at or before notAfter.
 const remote = require('../../lib/remote');
 const clock = require('../../lib/clock');
-const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, orgList, periodOf, queryOf, levelOf, releaseCommitOf, framesOf, itemOf} = require('../../lib/issues');
+const {REGION_URL, SLUG, MAX_ISSUES, FIELD_UNREAD, orgSupported, orgList, periodOf, queryOf, levelOf, firstSeenOf, releaseCommitOf, framesOf, itemOf} = require('../../lib/issues');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 3;
 const MAX_DAYS = 30;
+const DETAILS_AT_ONCE = 3;
 
 // The refusal, verbatim.
 const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings, or the only one your Sentry key can see, isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
@@ -128,9 +130,10 @@ module.exports = async (input, ctx) => {
   if (!Array.isArray(s.body.issues)) throw ctx.error('REMOTE_ANSWER_INVALID', 'Sentry\'s search answered without a list of issues');
   const listed = s.body.issues.slice(0, MAX_ISSUES);
 
-  // 3. each issue's details, in order, while time remains; issuesListed counts
-  // the issues in the projects asked, each once: issues and notChecked add up to it
-  const issues = [];
+  // 3. each issue's details, while time remains; issuesListed counts the
+  // issues in the projects asked, each once: issues and notChecked add up to
+  // it, both in the search's order whatever order the answers come in
+  const asked = [];
   const seen = new Set();
   for (const item of listed) {
     const r = itemOf(item, org, projects);
@@ -140,29 +143,52 @@ module.exports = async (input, ctx) => {
       if (seen.has(shortId)) continue;
       seen.add(shortId);
     }
-    coverage.issuesListed++;
-    if (r.notChecked != null) { coverage.notChecked.push({shortId, what: r.notChecked}); continue; }
-    if (late()) { coverage.deadlineHit = true; coverage.notChecked.push({shortId, what: 'not read before the cutoff'}); continue; }
+    asked.push({shortId, issue: r.issue, what: r.notChecked});
+  }
+  coverage.issuesListed = asked.length;
+
+  // one issue -> {issue} whole, or {what}: why it is not checked
+  const detailed = async ({shortId, issue, what}) => {
+    if (what != null) return {what};
+    if (late()) { coverage.deadlineHit = true; return {what: 'not read before the cutoff'}; }
     let d;
     try {
       d = await read('get_issue_details', {organizationSlug: org, regionUrl: REGION_URL, issueId: shortId});
     } catch (e) {
       // the module's own table errors are its bugs, never one issue's
       if (ownTableError(e)) throw e;
-      coverage.notChecked.push({shortId, what: 'its details couldn\'t be read'});
-      continue;
+      return {what: 'its details couldn\'t be read'};
     }
-    if (d.refused != null) { coverage.notChecked.push({shortId, what: `Sentry refused its details (${remote.classOf(d.refused.status)})`}); continue; }
-    // the details must be the issue asked for
-    if (d.body.issue == null || typeof d.body.issue !== 'object' || d.body.issue.shortId !== shortId) {
-      coverage.notChecked.push({shortId, what: 'an answer this module can\'t read'});
-      continue;
-    }
+    if (d.refused != null) return {what: `Sentry refused its details (${remote.classOf(d.refused.status)})`};
+    // the details must be the issue asked for, and say when it was first seen
+    if (d.body.issue == null || typeof d.body.issue !== 'object' || d.body.issue.shortId !== shortId) return {what: 'an answer this module can\'t read'};
+    const firstSeen = firstSeenOf(d.body);
+    if (firstSeen == null) return {what: 'an answer this module can\'t read'};
     const level = levelOf(d.body);
-    if (level == null) { coverage.notChecked.push({shortId, what: 'its level couldn\'t be read'}); continue; }
+    if (level == null) return {what: 'its level couldn\'t be read'};
     const frames = framesOf(d.body);
-    if (frames == null) { coverage.notChecked.push({shortId, what: FIELD_UNREAD}); continue; }
-    issues.push({...r.issue, level, frames, releaseCommit: releaseCommitOf(d.body)});
-  }
+    if (frames == null) return {what: FIELD_UNREAD};
+    return {issue: {...issue, firstSeen, level, frames, releaseCommit: releaseCommitOf(d.body)}};
+  };
+  const found = [];
+  let next = 0;
+  const reader = async () => {
+    while (next < asked.length) {
+      const k = next++;
+      try {
+        found[k] = await detailed(asked[k]);
+      } catch (e) {
+        // (a bug of the module's ends the read: no other call starts)
+        next = asked.length;
+        throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({length: DETAILS_AT_ONCE}, reader));
+
+  const issues = [];
+  found.forEach((f, k) => {
+    if (f.issue != null) issues.push(f.issue); else coverage.notChecked.push({shortId: asked[k].shortId, what: f.what});
+  });
   return answer(issues);
 };

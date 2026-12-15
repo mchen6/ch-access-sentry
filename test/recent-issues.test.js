@@ -151,9 +151,11 @@ test('past notAfter after the org check: no search, and the cutoff is said', asy
   assert.strictEqual(r.output.coverage.calls, 1);
 });
 
-// get_issue_details' answer for an issue (fields not read included)
+// get_issue_details' answer for an issue (fields not read included): its first time is the issue's own, over its
+// whole life, where the search's is the first one within its period
+const FIRST = '2026-09-14T08:15:30.250000Z';
 const details = (n, over = {}) => result({
-  issue: {shortId: `CH-E2E-${n}`, title: 'not read', url: `https://${ORG}.sentry.invalid/issues/CH-E2E-${n}`, assignedTo: null, project: 'ch-e2e-api'},
+  issue: {shortId: `CH-E2E-${n}`, firstSeen: FIRST, title: 'not read', url: `https://${ORG}.sentry.invalid/issues/CH-E2E-${n}`, assignedTo: null, project: 'ch-e2e-api'},
   event: {id: 'f'.repeat(32), tags: [{key: 'environment', value: 'test'}, {key: 'level', value: 'error'}],
     user: {geo: {city: 'Nowhere', region: 'Fixture'}, email: null}, request: null,
     exceptions: [{type: 'Error', value: 'fixture', stacktrace: {frames: [{filename: 'src/app.js', function: 'main', lineNo: 12, inApp: true}, {filename: 'src/lib.js', function: 'fail', lineNo: 40, inApp: true}]}}]},
@@ -170,7 +172,7 @@ test('each issue: the listed fields only, its level and in-app frames, the link 
   assert.strictEqual(r.output.issues.length, 2);
   for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
   assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-E2E-2', link: `https://${ORG}.sentry.io/issues/CH-E2E-2`, title: 'Fixture error 2', culprit: 'app.handler',
-    count: 9, users: 1, firstSeen: '2026-11-30T10:00:00Z', lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error', project: 'ch-e2e-api', releaseCommit: null,
+    count: 9, users: 1, firstSeen: FIRST, lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error', project: 'ch-e2e-api', releaseCommit: null,
     frames: [{file: 'src/lib.js', function: 'fail', line: 40}, {file: 'src/app.js', function: 'main', line: 12}]});
   assert.deepStrictEqual(r.output.coverage, {issuesListed: 2, calls: 4, deadlineHit: false, notChecked: []});
   assertSchema(r.output);
@@ -199,6 +201,100 @@ test('past notAfter between details: the rest are not read, and each is said', a
   assert.deepStrictEqual(r.output.coverage, {issuesListed: 3, calls: 3, deadlineHit: true,
     notChecked: [{shortId: 'CH-E2E-2', what: 'not read before the cutoff'}, {shortId: 'CH-E2E-3', what: 'not read before the cutoff'}]});
   assertSchema(r.output);
+});
+
+test('firstSeen is the details\' first time, the issue\'s own over its whole life, never the search\'s', async () => {
+  // the search's first time is the first within its period: not read, whatever it is
+  const ctx = fakeCtx(routes({search_issues: search([item(1), item(2, {firstSeen: 'yesterday'}), item(3, {firstSeen: undefined})]), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+  const r = await recentIssues(input({days: 1}), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => [i.shortId, i.firstSeen]), [['CH-E2E-1', FIRST], ['CH-E2E-2', FIRST], ['CH-E2E-3', FIRST]]);
+  assert.ok(!JSON.stringify(r.output).includes('2026-11-30T10:00:00Z'));
+  assertSchema(r.output);
+});
+
+test('an issue whose details give no first time that can be read is not checked, and said; the others are kept', async () => {
+  const bad = [undefined, null, '', 'yesterday', 1765699200000, '2026-09-14', '2026-09-14T08:15:30+02:00', [FIRST]];
+  const over = Object.fromEntries(bad.map((firstSeen, k) => [k + 1, {issue: {shortId: `CH-E2E-${k + 1}`, firstSeen}}]));
+  const ctx = fakeCtx(routes({search_issues: search(Array.from({length: 10}, (_, k) => item(k + 1))), get_issue_details: detailsByShortId(over)}), {settings: SETTINGS});
+  const r = await recentIssues(input(), ctx);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-9', 'CH-E2E-10']);
+  assert.deepStrictEqual(r.output.coverage.notChecked, bad.map((_, k) => ({shortId: `CH-E2E-${k + 1}`, what: 'an answer this module can\'t read'})));
+  assert.strictEqual(r.output.coverage.issuesListed, 10);
+  assertSchema(r.output);
+});
+
+// A clock that moves only when nothing else is left to do: each call of `later(ms, value)` answers once the clock has
+// moved that far, the earliest first. -> {later, run(promise)}
+function movedClock() {
+  let t = T0;
+  clock.now = () => t;
+  const waiting = [];
+  const later = (ms, value) => new Promise((resolve) => waiting.push({at: t + ms, resolve: () => resolve(value)}));
+  const run = async (promise) => {
+    let over = false;
+    const ended = promise.finally(() => { over = true; });
+    ended.catch(() => {});
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (over) return ended;
+      assert.ok(waiting.length > 0, 'nothing is left to wait for');
+      waiting.sort((a, b) => a.at - b.at);
+      const w = waiting.shift();
+      t = w.at;
+      w.resolve();
+    }
+  };
+  return {later, run, now: () => t};
+}
+
+test('the details are read three at a time: ten of 2 s each take 8 s, never more than three open', async () => {
+  const c = movedClock();
+  let open = 0;
+  let most = 0;
+  const ctx = fakeCtx(routes({
+    search_issues: search(Array.from({length: 10}, (_, k) => item(k + 1))),
+    get_issue_details: (args) => { open++; most = Math.max(most, open); return c.later(2000, detailsByShortId()(args)).finally(() => { open--; }); }
+  }), {settings: SETTINGS});
+  const r = await c.run(recentIssues(input(), ctx));
+  assert.strictEqual(r.output.issues.length, 10);
+  assert.strictEqual(most, 3);
+  assert.strictEqual(c.now() - T0, 8000);
+});
+
+test('answers that come back out of order are given in the search\'s order, the refusals too', async () => {
+  const c = movedClock();
+  const ms = {1: 5000, 2: 100, 3: 3000, 4: 50, 5: 700, 6: 10};
+  const ctx = fakeCtx(routes({
+    search_issues: search([1, 2, 3, 4, 5, 6].map((n) => item(n))),
+    get_issue_details: (args) => {
+      const n = Number(args.issueId.slice(7));
+      return c.later(ms[n], n === 1 || n === 4 ? refused(JSON.stringify({status: 403})) : details(n));
+    }
+  }), {settings: SETTINGS});
+  const r = await c.run(recentIssues(input(), ctx));
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-2', 'CH-E2E-3', 'CH-E2E-5', 'CH-E2E-6']);
+  assert.deepStrictEqual(r.output.coverage.notChecked.map((x) => x.shortId), ['CH-E2E-1', 'CH-E2E-4']);
+});
+
+test('the cutoff is checked before each details call: those under way are kept, none starts after it', async () => {
+  const c = movedClock();
+  const ctx = fakeCtx(routes({search_issues: search([1, 2, 3, 4, 5].map((n) => item(n))), get_issue_details: (args) => c.later(2000, detailsByShortId()(args))}), {settings: SETTINGS});
+  const r = await c.run(recentIssues(input({notAfter: T0 + 1000}), ctx));
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-E2E-1', 'CH-E2E-2', 'CH-E2E-3']);
+  assert.deepStrictEqual(r.output.coverage, {issuesListed: 5, calls: 5, deadlineHit: true,
+    notChecked: [{shortId: 'CH-E2E-4', what: 'not read before the cutoff'}, {shortId: 'CH-E2E-5', what: 'not read before the cutoff'}]});
+});
+
+test('a table error of the module\'s own at one details call ends the read: no other details call starts after it', async () => {
+  const c = movedClock();
+  const own = Object.assign(new Error('ARGUMENTS_NOT_IN_TABLE: a module bug'), {code: 'ARGUMENTS_NOT_IN_TABLE'});
+  const ctx = fakeCtx(routes({
+    search_issues: search(Array.from({length: 10}, (_, k) => item(k + 1))),
+    get_issue_details: (args) => (args.issueId === 'CH-E2E-2' ? c.later(100).then(() => { throw own; }) : c.later(2000, detailsByShortId()(args)))
+  }), {settings: SETTINGS});
+  await assert.rejects(c.run(recentIssues(input(), ctx)), (e) => e === own);
+  await c.run(c.later(10000));
+  assert.deepStrictEqual(ctx.calls.filter((x) => x.tool === 'get_issue_details').map((x) => x.args.issueId), ['CH-E2E-1', 'CH-E2E-2', 'CH-E2E-3']);
 });
 
 test('an issue whose fields or details can\'t be used is not checked, and said; the others are read', async () => {

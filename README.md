@@ -15,7 +15,8 @@ issues last seen in the window, most frequent first, at most 10. Each issue has 
 projects asked), title, culprit, level, Sentry's event and user counts, when it was first and last seen, its assignee,
 its in-app stack frames, the commit its latest event's release is named after (only when that release is named by a full
 40-character commit sha; otherwise null), and a link built from the organization and the short id. An issue that
-couldn't be read is listed under `coverage.notChecked` with the reason.
+couldn't be read is listed under `coverage.notChecked` with the reason. The time an issue was first seen is Sentry's
+first time for it over its whole life, so it can be from before the window.
 
 ## Settings and token
 
@@ -31,8 +32,8 @@ couldn't be read is listed under `coverage.notChecked` with the reason.
 
 Three of Sentry's MCP tools, each with a fixed set of arguments: `find_organizations` (the organization check, before
 anything else; with sentryOrg unset, sent with no argument, to list the organizations the key sees), `search_issues`
-(one search, built from fixed parts in Sentry's syntax) and `get_issue_details` (one per issue). Any other tool is
-refused before a call is made.
+(one search, built from fixed parts in Sentry's syntax) and `get_issue_details` (one per issue,
+three at a time). Any other tool is refused before a call is made.
 
 ## Publishing
 
