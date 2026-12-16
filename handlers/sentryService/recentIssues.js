@@ -62,6 +62,22 @@ function pickOrg(ctx, body) {
 const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
 const refused = (ctx, status) => ctx.error('SENTRY_REFUSED', 'Sentry refused the read', {class: remote.classOf(status)});
 
+// The refusal of a search Sentry answered with 400: what to check, never what is
+// wrong. Sentry answers so when a project asked for doesn't exist or isn't one
+// the key's user is a member of (a search that gives no project by id covers
+// only those), and to a query it can't read. The names are the caller's own
+// (each a slug, checked), never read from Sentry's answer.
+function searchRefused(ctx, {status, badRequest}, projects) {
+  if (!badRequest) return refused(ctx, status);
+  const names = projects.map((p) => `\`${p}\``);
+  const one = names.length === 1;
+  const list = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const check = one
+    ? `Check the project asked for, ${list}: that this is the project's slug (the short name in its Sentry address, not its display name), and that the user your Sentry key belongs to is a member of it. If both are right, Sentry refused it for another reason.`
+    : `Check the projects asked for, ${list}: that each is a project's slug (the short name in its Sentry address, not its display name), and that the user your Sentry key belongs to is a member of each. If all of that is right, Sentry refused it for another reason.`;
+  return ctx.error('SENTRY_REFUSED', `${NOTHING_READ} Sentry refused the search. ${check}`, {class: remote.classOf(status)});
+}
+
 // lib/remote.js's own refusals, thrown before any call: no remote text in them
 const ownTableError = (e) => e != null && (e.code === 'TOOL_NOT_IN_TABLE' || e.code === 'ARGUMENTS_NOT_IN_TABLE');
 // a remote call the runtime failed or refused (an error it issued: origin
@@ -126,7 +142,7 @@ module.exports = async (input, ctx) => {
   } catch (e) {
     throw runtimeFailure(e) ? remoteFailure(ctx, e) : e;
   }
-  if (s.refused != null) throw refused(ctx, s.refused.status);
+  if (s.refused != null) throw searchRefused(ctx, s.refused, projects);
   if (!Array.isArray(s.body.issues)) throw ctx.error('REMOTE_ANSWER_INVALID', 'Sentry\'s search answered without a list of issues');
   const listed = s.body.issues.slice(0, MAX_ISSUES);
 
