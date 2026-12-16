@@ -6,6 +6,9 @@ runs modules, this module's code is not given it.
 
 It reads sentry.io organizations in the US region only; an EU-region or self-hosted Sentry is not supported.
 
+Needs countinghouse 9.0.0 or later. An earlier countinghouse refuses to load this module: it doesn't know the list of
+the remote server's tools the module declares.
+
 ## The action
 
 `sentryService.recentIssues` takes `{projects, days, notAfter?}`: one to three project slugs, a window of 1 to 30 days
