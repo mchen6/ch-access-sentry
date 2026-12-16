@@ -1,7 +1,7 @@
 {
   "name": "@countinghouse/ch-access-sentry",
-  "version": "0.2.2",
-  "description": "countinghouse access module for Sentry: recent unresolved issues and their stack frames through Sentry's remote MCP server, read-only, with a token that the runtime sends to Sentry and this module never sees.",
+  "version": "0.2.3",
+  "description": "countinghouse access module for Sentry: recent unresolved issues and their stack frames through Sentry's remote MCP server, read-only, with a token that the runtime sends to Sentry.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

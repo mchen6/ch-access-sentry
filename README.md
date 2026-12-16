@@ -6,17 +6,21 @@ runs modules, this module's code is not given it.
 
 It reads sentry.io organizations in the US region only; an EU-region or self-hosted Sentry is not supported.
 
+Needs countinghouse 9.0.0 or later. An earlier countinghouse refuses to load this module: it doesn't know the list of
+the remote server's tools the module declares.
+
 ## The action
 
 `sentryService.recentIssues` takes `{projects, days, notAfter?}`: one to three project slugs, a window of 1 to 30 days
 up to now, and an optional time in ms after which no further issue is read (with sentryOrg unset, finding the
-organization is the one call made even past that time). It answers the organization's unresolved
-issues last seen in the window, most frequent first, at most 10. Each issue has its short id, its project (one of the
-projects asked), title, culprit, level, Sentry's event and user counts, when it was first and last seen, its assignee,
-its in-app stack frames, the commit its latest event's release is named after (only when that release is named by a full
-40-character commit sha; otherwise null), and a link built from the organization and the short id. An issue that
-couldn't be read is listed under `coverage.notChecked` with the reason. The time an issue was first seen is Sentry's
-first time for it over its whole life, so it can be from before the window.
+organization is the one call made even past that time). It answers the organization's unresolved issues last seen in
+the window, most frequent first, at most 10. Sentry counts events over 1, 7, 14 or 30 days: for a window of another
+length, the order and the event count cover the next longer of these. Each issue has its short id, its project (one of
+the projects asked), title, culprit, level, Sentry's event and user counts, when it was first and last seen, its
+assignee, up to five in-app stack frames, the commit its latest event's release is named after (only when that release
+is named by a full 40-character commit sha; otherwise null), and a link built from the organization and the short id.
+An issue that couldn't be read is listed under `coverage.notChecked` with the reason. The time an issue was first seen
+is Sentry's first time for it over its whole life, so it can be from before the window.
 
 ## Settings and token
 
@@ -25,8 +29,8 @@ first time for it over its whole life, so it can be from before the window.
   or more than one, it reads nothing, and its answer says what to set. A change to the setting applies to new calls; a
   call already under way, or a task for up to 24 hours, keeps the setting it started with. Unset, each call reads
   again which organizations the key sees.
-- The token is a Sentry personal token with only `org:read`, `project:read` and `event:read`, which the runtime sends
-  as `SENTRY_TOKEN`.
+- The token is a Sentry personal token with only `org:read`, `project:read` and `event:read`, given to the runtime
+  as the credential `SENTRY_TOKEN`; the runtime sends it to Sentry.
 
 ## What it calls
 

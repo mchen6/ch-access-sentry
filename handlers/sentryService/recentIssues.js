@@ -24,7 +24,7 @@ const MAX_DAYS = 30;
 const DETAILS_AT_ONCE = 3;
 
 // The refusal, verbatim.
-const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Pack 2 reads sentry.io organizations in the US region, and the organization in your settings, or the only one your Sentry key can see, isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported in 1.1.';
+const ORG_REFUSAL = 'Nothing was read from your issues, and nothing was written. Only sentry.io organizations in the US region can be read, and the organization in your settings, or the only one your Sentry key can see, isn\'t one of them, or its region couldn\'t be told. An EU-region or self-hosted Sentry is not supported.';
 
 // The refusals of an unset sentryOrg, verbatim. Several: the names shown (backquoted, `a`, `b` and `c`), then how
 // many more of a whole list, or "and others" of a list with more pages (never a count); the example is the first name.
