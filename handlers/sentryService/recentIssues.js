@@ -61,11 +61,19 @@ function pickOrg(ctx, body) {
 
 const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
 // Sentry's refusal of the org check or the search, when nothing has been read:
-// a key without a scope, or the rate limit, as Sentry's server names them; any
-// other, or one that can't be told, only as a refusal
+// a key it doesn't accept, one without a scope, or the rate limit, as Sentry's
+// server names them; any other, or one that can't be told, only as a refusal
+const KEY_REJECTED = `${NOTHING_READ} Sentry didn't accept your key: it may be expired, revoked or mistyped. Add a valid one with \`ch-local credentials add ch-access-sentry\`.`;
 const KEY_LACKS = `${NOTHING_READ} Sentry says your key lacks a permission this needs. Use a Sentry personal token with \`org:read\`, \`project:read\` and \`event:read\`.`;
 const RATE_LIMITED = `${NOTHING_READ} Sentry's rate limit was reached. Try again later.`;
-const refused = (ctx, refusal) => ctx.error('SENTRY_REFUSED', refusal.missingScope ? KEY_LACKS : refusal.status === 429 ? RATE_LIMITED : 'Sentry refused the read', {class: remote.classOf(refusal)});
+const WORDS = {401: KEY_REJECTED, 429: RATE_LIMITED};
+const refused = (ctx, refusal) => ctx.error('SENTRY_REFUSED', refusal.missingScope ? KEY_LACKS : WORDS[refusal.status] || 'Sentry refused the read', {class: remote.classOf(refusal)});
+
+// A 401 to the search comes after Sentry listed the organization for the same
+// key, so the key is good. Sentry gives it, with the same heading, to a user
+// without the two-factor sign-in the organization requires, and to a member
+// disabled over the plan's member limit; listing organizations checks neither.
+const ACCOUNT_REFUSED = `${NOTHING_READ} Sentry accepted your key, but not for this organization. Check in Sentry that the user the key belongs to has two-factor sign-in on, if the organization requires it, and that their membership isn't disabled by the plan's member limit. If both are right, Sentry refused it for another reason.`;
 
 // The refusal of a search Sentry answered with 400: what to check, never what is
 // wrong. Sentry answers so when a project asked for doesn't exist or isn't one
@@ -73,6 +81,7 @@ const refused = (ctx, refusal) => ctx.error('SENTRY_REFUSED', refusal.missingSco
 // only those), and to a query it can't read. The names are the caller's own
 // (each a slug, checked), never read from Sentry's answer.
 function searchRefused(ctx, refusal, projects) {
+  if (refusal.status === 401) return ctx.error('SENTRY_REFUSED', ACCOUNT_REFUSED, {class: remote.classOf(refusal)});
   if (refusal.status !== 400) return refused(ctx, refusal);
   const names = projects.map((p) => `\`${p}\``);
   const one = names.length === 1;

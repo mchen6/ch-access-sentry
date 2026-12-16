@@ -187,11 +187,15 @@ test('any other refusal of the search, or one whose status can\'t be told, says 
   }
 });
 
-// The server's answers to a key without a scope and at Sentry's rate limit (the same source)
+// The server's answers to a key Sentry doesn't accept, to one without a scope, and at Sentry's rate limit (the same source)
 const MISSING = ['**Missing Permission**', 'API error (403): You do not have permission to perform this action. The access token is missing the scope this endpoint requires; it needs one of: event:admin, event:read. Retrying with the same token will not help.',
   'Reconnect Sentry with a token or authorization that includes one of these scopes, then try again.'].join('\n\n');
 const LIMITED = ['**Rate Limited**', 'The Sentry API is rate limiting these requests. Short waits are already retried automatically.', 'API error (429): Limit is 40 requests in 1 seconds. Retry in 30 seconds.',
   'Call Sentry tools one at a time instead of in parallel, and don\'t repeat this call before then.'].join('\n\n');
+const REJECTED = ['**Access Token Rejected**', 'Sentry rejected the access token this client sent (HTTP 401): it is expired, revoked, or invalid. This server cannot refresh a token the client sent.',
+  'Replace the token in the client\'s configuration (for example the `Sentry-Bearer` header) with a valid one, then reconnect.'].join('\n\n');
+const REJECTED_WORDS = 'SENTRY_REFUSED: Nothing was read from your issues, and nothing was written. Sentry didn\'t accept your key: it may be expired, revoked or mistyped. Add a valid one with `ch-local credentials add ch-access-sentry`.';
+const ACCOUNT_WORDS = 'SENTRY_REFUSED: Nothing was read from your issues, and nothing was written. Sentry accepted your key, but not for this organization. Check in Sentry that the user the key belongs to has two-factor sign-in on, if the organization requires it, and that their membership isn\'t disabled by the plan\'s member limit. If both are right, Sentry refused it for another reason.';
 const KEY_WORDS = 'SENTRY_REFUSED: Nothing was read from your issues, and nothing was written. Sentry says your key lacks a permission this needs. Use a Sentry personal token with `org:read`, `project:read` and `event:read`.';
 const RATE_WORDS = 'SENTRY_REFUSED: Nothing was read from your issues, and nothing was written. Sentry\'s rate limit was reached. Try again later.';
 
@@ -209,11 +213,26 @@ test('a key without a scope, and Sentry\'s rate limit, are each said as what the
   }
 });
 
+// The organizations are listed by the key alone. Sentry also answers 401 to a
+// good key in one organization: two-factor sign-in it requires and the user
+// hasn't on, or a membership disabled over the plan's member limit.
+test('a key Sentry doesn\'t accept: at the org check the key is named; at the search, after Sentry listed the organization for it, the user\'s account is', async () => {
+  for (const [at, words, calls] of [['find_organizations', REJECTED_WORDS, 1], ['search_issues', ACCOUNT_WORDS, 2]]) {
+    const ctx = fakeCtx(routes({[at]: texts(REJECTED)}), {settings: SETTINGS});
+    await assert.rejects(recentIssues(input(), ctx), (e) => {
+      assert.strictEqual(e.message, words);
+      assert.deepStrictEqual([e.code, {...e.details}], ['SENTRY_REFUSED', {class: 'unknown'}]);
+      return true;
+    });
+    assert.strictEqual(ctx.calls.length, calls);
+  }
+});
+
 test('a refusal\'s class comes from where Sentry\'s server writes it, never from a message inside it', async () => {
   const cases = [[http(403, 'API error (403): You do not have access to query across multiple projects'), 'unknown'],
     [http(400, `x\n\n${MISSING}`), 'unknown'], [http(400, `x\n\n${LIMITED}`), 'unknown'], [suggested(MISSING), 'unknown'], [suggested(LIMITED), 'unknown'], [`a note first\n\n${LIMITED}`, 'unknown'],
     ['**Missing Permission** is what this event is called', 'unknown'], ['**Rate Limited** is what this event is called', 'unknown'], ['There was an HTTP 429 error with your request to the Sentry API.', 'unknown'],
-    ['**Access Token Rejected**\n\nSentry rejected the access token this client sent (HTTP 401): it is expired, revoked, or invalid.', 'unknown']];
+    [http(400, `x\n\n${REJECTED}`), 'unknown'], [suggested(REJECTED), 'unknown'], [`a note first\n\n${REJECTED}`, 'unknown'], ['**Access Token Rejected** is what this event is called', 'unknown']];
   for (const [text, cls] of cases) {
     const ctx = fakeCtx(routes({search_issues: texts(text)}), {settings: SETTINGS});
     await assert.rejects(recentIssues(input(), ctx), (e) => e.details.class === cls && !e.message.includes('your key') && !e.message.includes('rate limit'), text);
