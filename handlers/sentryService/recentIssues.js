@@ -60,22 +60,27 @@ function pickOrg(ctx, body) {
 }
 
 const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
-const refused = (ctx, status) => ctx.error('SENTRY_REFUSED', 'Sentry refused the read', {class: remote.classOf(status)});
+// Sentry's refusal of the org check or the search, when nothing has been read:
+// a key without a scope, or the rate limit, as Sentry's server names them; any
+// other, or one that can't be told, only as a refusal
+const KEY_LACKS = `${NOTHING_READ} Sentry says your key lacks a permission this needs. Use a Sentry personal token with \`org:read\`, \`project:read\` and \`event:read\`.`;
+const RATE_LIMITED = `${NOTHING_READ} Sentry's rate limit was reached. Try again later.`;
+const refused = (ctx, refusal) => ctx.error('SENTRY_REFUSED', refusal.missingScope ? KEY_LACKS : refusal.status === 429 ? RATE_LIMITED : 'Sentry refused the read', {class: remote.classOf(refusal)});
 
 // The refusal of a search Sentry answered with 400: what to check, never what is
 // wrong. Sentry answers so when a project asked for doesn't exist or isn't one
 // the key's user is a member of (a search that gives no project by id covers
 // only those), and to a query it can't read. The names are the caller's own
 // (each a slug, checked), never read from Sentry's answer.
-function searchRefused(ctx, {status, badRequest}, projects) {
-  if (!badRequest) return refused(ctx, status);
+function searchRefused(ctx, refusal, projects) {
+  if (refusal.status !== 400) return refused(ctx, refusal);
   const names = projects.map((p) => `\`${p}\``);
   const one = names.length === 1;
   const list = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   const check = one
     ? `Check the project asked for, ${list}: that this is the project's slug (the short name in its Sentry address, not its display name), and that the user your Sentry key belongs to is a member of it. If both are right, Sentry refused it for another reason.`
     : `Check the projects asked for, ${list}: that each is a project's slug (the short name in its Sentry address, not its display name), and that the user your Sentry key belongs to is a member of each. If all of that is right, Sentry refused it for another reason.`;
-  return ctx.error('SENTRY_REFUSED', `${NOTHING_READ} Sentry refused the search. ${check}`, {class: remote.classOf(status)});
+  return ctx.error('SENTRY_REFUSED', `${NOTHING_READ} Sentry refused the search. ${check}`, {class: remote.classOf(refusal)});
 }
 
 // lib/remote.js's own refusals, thrown before any call: no remote text in them
@@ -128,9 +133,9 @@ module.exports = async (input, ctx) => {
     if (runtimeFailure(e)) throw remoteFailure(ctx, e);
     // a defence: in a runtime a remote call rejects only with errors the
     // runtime issued. Anything else is refused unclassed, its text never shown
-    throw refused(ctx, null);
+    throw refused(ctx, {status: null, missingScope: false});
   }
-  if (o.refused != null) throw refused(ctx, o.refused.status);
+  if (o.refused != null) throw refused(ctx, o.refused);
   if (pick) org = pickOrg(ctx, o.body);
   if (!orgSupported(o.body, org)) throw ctx.error('ORG_NOT_SUPPORTED', ORG_REFUSAL);
   if (late()) { coverage.deadlineHit = true; return answer([]); }
@@ -175,7 +180,7 @@ module.exports = async (input, ctx) => {
       if (ownTableError(e)) throw e;
       return {what: 'its details couldn\'t be read'};
     }
-    if (d.refused != null) return {what: `Sentry refused its details (${remote.classOf(d.refused.status)})`};
+    if (d.refused != null) return {what: `Sentry refused its details (${remote.classOf(d.refused)})`};
     // the details must be the issue asked for, and say when it was first seen
     if (d.body.issue == null || typeof d.body.issue !== 'object' || d.body.issue.shortId !== shortId) return {what: 'an answer this module can\'t read'};
     const firstSeen = firstSeenOf(d.body);
