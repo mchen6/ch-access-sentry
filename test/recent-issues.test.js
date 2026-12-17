@@ -278,7 +278,7 @@ const details = (n, over = {}) => result({
     exceptions: [{type: 'Error', value: 'fixture', stacktrace: {frames: [{filename: 'src/app.js', function: 'main', lineNo: 12, inApp: true}, {filename: 'src/lib.js', function: 'fail', lineNo: 40, inApp: true}]}}]},
   suspectCommit: null, codeLocation: null, suggestedActions: [{reason: 'a hint for a model'}], sideQuests: [], ...over});
 const detailsByShortId = (over = {}) => (args) => { const n = Number(/^CH-E2E-(\d+)$/.exec(args.issueId)[1]); return details(n, over[n]); };
-const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'releaseCommit', 'shortId', 'title', 'users'];
+const KEYS = ['assignedTo', 'assigneeWithheld', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'releaseCommit', 'shortId', 'title', 'users'];
 
 test('each issue: the listed fields only, its level and in-app frames, the link rebuilt from the org and the short id', async () => {
   const ctx = fakeCtx(routes({search_issues: search([item(1), item(2, {occurrences: 9, assignedTo: 'ch-e2e-dev'})]), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
@@ -289,7 +289,7 @@ test('each issue: the listed fields only, its level and in-app frames, the link 
   assert.strictEqual(r.output.issues.length, 2);
   for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
   assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-E2E-2', link: `https://${ORG}.sentry.io/issues/CH-E2E-2`, title: 'Fixture error 2', culprit: 'app.handler',
-    count: 9, users: 1, firstSeen: FIRST, lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', level: 'error', project: 'ch-e2e-api', releaseCommit: null,
+    count: 9, users: 1, firstSeen: FIRST, lastSeen: '2026-12-01T10:00:00Z', assignedTo: 'ch-e2e-dev', assigneeWithheld: false, level: 'error', project: 'ch-e2e-api', releaseCommit: null,
     frames: [{file: 'src/lib.js', function: 'fail', line: 40}, {file: 'src/app.js', function: 'main', line: 12}]});
   assert.deepStrictEqual(r.output.coverage, {issuesListed: 2, calls: 4, deadlineHit: false, notChecked: []});
   assertSchema(r.output);
@@ -574,14 +574,35 @@ test('a failure of the org read with no code of the runtime\'s is refused as Sen
   }
 });
 
+// The assignee, as issuesById reads it (lib/issues.js assigneeOf): a plain name, or a user's or team's name; never an email,
+// nor a name that is one; any other form withheld with the issue kept (assignedTo null, assigneeWithheld true).
+test('the assignee: a name, never an email; one that can\'t be shown is withheld and the issue kept', async () => {
+  const forms = [
+    [null, null, false], ['ch-e2e-dev', 'ch-e2e-dev', false],
+    [{type: 'user', id: '1', name: 'Fixture Dev', email: 'dev@example.invalid'}, 'Fixture Dev', false], [{type: 'team', id: '2', name: 'ch-e2e-team'}, 'ch-e2e-team', false],
+    ['dev@example.invalid', null, true], ['user:dev@example.invalid', null, true], [{type: 'user', id: '1', name: 'dev@example.invalid'}, null, true],
+    [{name: 'ch-e2e-dev'}, null, true], [7, null, true], ['', null, true], ['x'.repeat(201), null, true], [undefined, null, true],
+    ['user:12345', null, true], ['team:4567', null, true]];
+  // (two searches of seven: a search keeps at most 10 issues)
+  for (const part of [forms.slice(0, 7), forms.slice(7)]) {
+    const list = part.map(([v], k) => { const it = item(k + 1, {assignedTo: v}); if (v === undefined) delete it.assignedTo; return it; });
+    const ctx = fakeCtx(routes({search_issues: search(list), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+    const r = await recentIssues(input(), ctx);
+    assert.deepStrictEqual(r.output.coverage.notChecked, []);
+    assert.deepStrictEqual(r.output.issues.map((i) => [i.assignedTo, i.assigneeWithheld]), part.map(([, shown, withheld]) => [shown, withheld]));
+    assertSchema(r.output);
+    assert.ok(!JSON.stringify(r.output).includes('@'), 'no email leaves');
+  }
+});
+
 test('an unreadable field is not checked, never read as none; null is Sentry\'s none', async () => {
   const frame = {filename: 'src/app.js', function: 'main', lineNo: 1, inApp: true};
   const ex = (frames) => ({event: {tags: [{key: 'level', value: 'error'}], exceptions: [{stacktrace: {frames}}]}});
-  const unreadableItems = [{assignedTo: {name: 'ch-e2e-dev'}}, {assignedTo: 7}, {title: 'x'.repeat(1001)}, {title: 7}, {culprit: ['app']}, {culprit: 'x'.repeat(1001)}];
+  const unreadableItems = [{title: 'x'.repeat(1001)}, {title: 7}, {culprit: ['app']}, {culprit: 'x'.repeat(1001)}];
   for (const over of unreadableItems) {
     assert.deepStrictEqual(issues.itemOf(item(1, over), ORG, ['ch-e2e-api']), {shortId: 'CH-E2E-1', notChecked: 'a field this module can\'t read'}, JSON.stringify(over).slice(0, 40));
   }
-  for (const over of [{assignedTo: null}, {title: null}, {culprit: null}]) assert.ok(issues.itemOf(item(1, over), ORG, ['ch-e2e-api']).issue != null, JSON.stringify(over));
+  for (const over of [{title: null}, {culprit: null}]) assert.ok(issues.itemOf(item(1, over), ORG, ['ch-e2e-api']).issue != null, JSON.stringify(over));
   // frames: an unreadable stack is null (not checked), no stack at all is []
   const unreadable = [{event: {exceptions: {0: {}}}}, ex({0: frame}), ex([frame, 'x']), ex([{...frame, inApp: 'yes'}]), ex([{...frame, filename: 7}]), ex([{...frame, filename: ''}]),
     ex([{...frame, filename: 'x'.repeat(513)}]), ex([{...frame, function: {}}]), ex([{...frame, lineNo: '1'}]), {event: {exceptions: [{stacktrace: {}}]}}, {event: {exceptions: ['x']}}, {event: 'x'}];

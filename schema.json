@@ -127,7 +127,12 @@
                     "string",
                     "null"
                   ],
-                  "maxLength": 200
+                  "maxLength": 200,
+                  "pattern": "^[^@]*$"
+                },
+                "assigneeWithheld": {
+                  "title": "true for an assignee it can't show, such as an email, or one it couldn't read; assignedTo is then null",
+                  "type": "boolean"
                 },
                 "releaseCommit": {
                   "title": "the latest event's release when a full commit sha names it, else null",
@@ -185,6 +190,7 @@
                 "firstSeen",
                 "lastSeen",
                 "assignedTo",
+                "assigneeWithheld",
                 "frames",
                 "releaseCommit"
               ],
