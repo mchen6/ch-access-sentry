@@ -127,7 +127,12 @@
                     "string",
                     "null"
                   ],
-                  "maxLength": 200
+                  "maxLength": 200,
+                  "pattern": "^[^@]*$"
+                },
+                "assigneeWithheld": {
+                  "title": "true for an assignee it can't show, such as an email, or one it couldn't read; assignedTo is then null",
+                  "type": "boolean"
                 },
                 "releaseCommit": {
                   "title": "the latest event's release when a full commit sha names it, else null",
@@ -185,6 +190,7 @@
                 "firstSeen",
                 "lastSeen",
                 "assignedTo",
+                "assigneeWithheld",
                 "frames",
                 "releaseCommit"
               ],
@@ -248,11 +254,254 @@
         ],
         "additionalProperties": false
       }
+    },
+    "issuesById": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "shortIds": {
+            "title": "1 to 10 Sentry short ids",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9_-]{0,49}-[0-9A-Z]{1,12}$"
+            }
+          },
+          "notAfter": {
+            "title": "a time in ms after which no further issue is read",
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "shortIds"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,49}$"
+          },
+          "issues": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "shortId": {
+                  "type": "string",
+                  "pattern": "^[A-Z0-9][A-Z0-9_-]{0,49}-[0-9A-Z]{1,12}$"
+                },
+                "project": {
+                  "title": "the Sentry project the issue is in",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,49}$"
+                },
+                "link": {
+                  "title": "built from the organization and the short id, never taken from Sentry",
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 1000
+                },
+                "culprit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 1000
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "fatal",
+                    "error",
+                    "warning",
+                    "info",
+                    "debug"
+                  ]
+                },
+                "count": {
+                  "title": "always null here: the details count over the issue's whole life, not a window",
+                  "type": "null"
+                },
+                "users": {
+                  "title": "always null here, as count",
+                  "type": "null"
+                },
+                "firstSeen": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"
+                },
+                "lastSeen": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"
+                },
+                "assignedTo": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 200,
+                  "pattern": "^[^@]*$"
+                },
+                "assigneeWithheld": {
+                  "title": "true for an assignee it can't show, such as an email, or one it couldn't read; assignedTo is then null",
+                  "type": "boolean"
+                },
+                "releaseCommit": {
+                  "title": "the latest event's release when a full commit sha names it, else null",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "frames": {
+                  "title": "in-app frames of the raised exception, innermost first",
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "function": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 200
+                      },
+                      "line": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "function",
+                      "line"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "status": {
+                  "title": "Sentry's status of the issue (unresolved, resolved, ignored and the like)",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,39}$"
+                }
+              },
+              "required": [
+                "shortId",
+                "project",
+                "link",
+                "title",
+                "culprit",
+                "level",
+                "count",
+                "users",
+                "firstSeen",
+                "lastSeen",
+                "assignedTo",
+                "assigneeWithheld",
+                "frames",
+                "releaseCommit",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "coverage": {
+            "type": "object",
+            "properties": {
+              "asked": {
+                "title": "the short ids asked: issues and notChecked add up to it",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "calls": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 11
+              },
+              "deadlineHit": {
+                "type": "boolean"
+              },
+              "notChecked": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "shortId": {
+                      "type": "string"
+                    },
+                    "what": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "shortId",
+                    "what"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "asked",
+              "calls",
+              "deadlineHit",
+              "notChecked"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "org",
+          "issues",
+          "coverage"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "fault": {
     "sentryService": {
       "recentIssues": {
+        "fault": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "title": "specific error reason",
+              "type": "string"
+            },
+            "info": {
+              "title": "detailed error info",
+              "type": "string"
+            }
+          }
+        }
+      },
+      "issuesById": {
         "fault": {
           "type": "object",
           "properties": {
