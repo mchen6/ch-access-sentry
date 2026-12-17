@@ -197,6 +197,10 @@
               "additionalProperties": false
             }
           },
+          "more": {
+            "title": "Sentry's search gave more than 10 issues: only its first 10 were taken, and the rest weren't read",
+            "type": "boolean"
+          },
           "coverage": {
             "type": "object",
             "properties": {
@@ -250,7 +254,8 @@
           "org",
           "window",
           "issues",
-          "coverage"
+          "coverage",
+          "more"
         ],
         "additionalProperties": false
       }

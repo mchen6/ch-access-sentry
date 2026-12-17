@@ -94,7 +94,8 @@ test('the search is built from fixed parts only, with exactly its keys', async (
   for (const [projects, days, query, period] of cases) {
     const ctx = fakeCtx(routes(), {settings: SETTINGS});
     const r = await recentIssues(input({projects, days}), ctx);
-    assert.deepStrictEqual(ctx.calls[1].args, {organizationSlug: ORG, regionUrl: US, query, limit: 10, sort: 'freq', period});
+    // (one more than it keeps: an 11th item is how it knows the window held more)
+    assert.deepStrictEqual(ctx.calls[1].args, {organizationSlug: ORG, regionUrl: US, query, limit: 11, sort: 'freq', period});
     assert.deepStrictEqual(r.output.window, {from: new Date(T0 - days * 86400000).toISOString(), to: new Date(T0).toISOString()});
   }
 });
@@ -285,7 +286,7 @@ test('each issue: the listed fields only, its level and in-app frames, the link 
   const r = await recentIssues(input(), ctx);
   assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations', 'search_issues', 'get_issue_details', 'get_issue_details']);
   assert.deepStrictEqual(ctx.calls[2].args, {organizationSlug: ORG, regionUrl: US, issueId: 'CH-E2E-1'});
-  assert.deepStrictEqual(Object.keys(r.output).sort(), ['coverage', 'issues', 'org', 'window']);
+  assert.deepStrictEqual(Object.keys(r.output).sort(), ['coverage', 'issues', 'more', 'org', 'window']);
   assert.strictEqual(r.output.issues.length, 2);
   for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
   assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-E2E-2', link: `https://${ORG}.sentry.io/issues/CH-E2E-2`, title: 'Fixture error 2', culprit: 'app.handler',
@@ -305,6 +306,24 @@ test('at most 10 issues from a longer list, 12 calls at most', async () => {
   assert.strictEqual(r.output.issues.length, 10);
   assert.strictEqual(ctx.calls.length, 12);
   assert.strictEqual(r.output.coverage.calls, 12);
+  assertSchema(r.output);
+});
+
+test('more: true only when Sentry gave an 11th item; exactly 10, or fewer, is false', async () => {
+  for (const [length, more] of [[11, true], [15, true], [10, false], [3, false], [0, false]]) {
+    const ctx = fakeCtx(routes({search_issues: search(Array.from({length}, (_, n) => item(n + 1))), get_issue_details: detailsByShortId()}), {settings: SETTINGS});
+    const r = await recentIssues(input(), ctx);
+    assert.strictEqual(r.output.more, more, `${length} listed`);
+    assert.strictEqual(r.output.issues.length, Math.min(length, 10), `${length} listed`);
+    assertSchema(r.output);
+  }
+});
+
+test('more is false when no search was made: the cutoff is said instead', async () => {
+  const ctx = fakeCtx(routes(), {settings: SETTINGS});
+  const r = await recentIssues(input({notAfter: T0 - 1}), ctx);
+  assert.strictEqual(r.output.coverage.deadlineHit, true);
+  assert.strictEqual(r.output.more, false);
   assertSchema(r.output);
 });
 
