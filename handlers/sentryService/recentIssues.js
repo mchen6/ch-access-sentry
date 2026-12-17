@@ -1,7 +1,7 @@
 'use strict';
 // ch-access-sentry/sentryService.recentIssues: {projects, days, notAfter?} ->
-// {org, window, issues, coverage}, the shape ch-step-issue-report's assemble
-// takes: the org's unresolved issues last seen in the window, in the projects
+// {org, window, issues, more, coverage}: org, window, issues and coverage the shape ch-step-issue-report's assemble
+// takes (more: Sentry's search gave more than 10, the rest not read): the org's unresolved issues last seen in the window, in the projects
 // asked, at most 10, each with the listed fields, its level and its in-app frames.
 //
 // The org is the sentryOrg setting's; with the setting unset (absent), the
@@ -69,7 +69,9 @@ module.exports = async (input, ctx) => {
   let calls = 0;
   const read = (tool, args) => { calls++; return remote.request(ctx, tool, args); };
   const coverage = {issuesListed: 0, calls: 0, deadlineHit: false, notChecked: []};
-  const answer = (issues) => { coverage.calls = calls; return {output: {org, window, issues, coverage}}; };
+  // more: Sentry's search gave more than 10 items, so only its first 10 were taken; never guessed, false with no search
+  let more = false;
+  const answer = (issues) => { coverage.calls = calls; return {output: {org, window, issues, more, coverage}}; };
   // (unset, the org check is the one call made even when late: the answer names its org, and the cutoff is said after it)
   if (late() && !pick) { coverage.deadlineHit = true; return answer([]); }
 
@@ -80,12 +82,13 @@ module.exports = async (input, ctx) => {
   // 2. one search: fixed parts only
   let s;
   try {
-    s = await read('search_issues', {organizationSlug: org, regionUrl: REGION_URL, query: queryOf(projects, days), limit: MAX_ISSUES, sort: 'freq', period: periodOf(days)});
+    s = await read('search_issues', {organizationSlug: org, regionUrl: REGION_URL, query: queryOf(projects, days), limit: MAX_ISSUES + 1, sort: 'freq', period: periodOf(days)});
   } catch (e) {
     throw runtimeFailure(e) ? remoteFailure(ctx, e) : e;
   }
   if (s.refused != null) throw searchRefused(ctx, s.refused, projects);
   if (!Array.isArray(s.body.issues)) throw ctx.error('REMOTE_ANSWER_INVALID', 'Sentry\'s search answered without a list of issues');
+  more = s.body.issues.length > MAX_ISSUES;
   const listed = s.body.issues.slice(0, MAX_ISSUES);
 
   // 3. each issue's details, while time remains; issuesListed counts the
