@@ -45,7 +45,7 @@ const details = (id, over = {}, issueOver = {}) => result({
   externalIssues: null, codeLocation: null, aiConversations: null, ...over});
 const byId = (over = {}) => (args) => (typeof over[args.issueId] === 'function' ? over[args.issueId](args) : over[args.issueId] || details(args.issueId));
 const routes = (over = {}) => ({find_organizations: orgs([ownOrg]), get_issue_details: byId(), ...over});
-const KEYS = ['assignedTo', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'releaseCommit', 'shortId', 'status', 'title', 'users'];
+const KEYS = ['assignedTo', 'assigneeWithheld', 'count', 'culprit', 'firstSeen', 'frames', 'lastSeen', 'level', 'link', 'project', 'releaseCommit', 'shortId', 'status', 'title', 'users'];
 // Sentry's server's own words for a 404, as lib/remote.js reads them (WRITTEN, the first form)
 const NOT_FOUND = '**Error**\n\nThere was an HTTP 404 error with your request to the Sentry API.\n\nThe issue was not found.';
 
@@ -108,7 +108,7 @@ test('each issue: recentIssues\' fields and its status, the link rebuilt; count 
   assert.deepStrictEqual(Object.keys(r.output).sort(), ['coverage', 'issues', 'org']);
   for (const i of r.output.issues) assert.deepStrictEqual(Object.keys(i).sort(), KEYS);
   assert.deepStrictEqual(r.output.issues[1], {shortId: 'CH-2', project: 'ch-e2e-web', link: `https://${ORG}.sentry.io/issues/CH-2`, title: 'Fixture error CH-2',
-    culprit: 'app.handler', count: null, users: null, firstSeen: FIRST, lastSeen: LAST, assignedTo: 'ch-e2e-dev', level: 'error', status: 'resolved',
+    culprit: 'app.handler', count: null, users: null, firstSeen: FIRST, lastSeen: LAST, assignedTo: 'ch-e2e-dev', assigneeWithheld: false, level: 'error', status: 'resolved',
     releaseCommit: null, frames: [{file: 'src/lib.js', function: 'fail', line: 40}, {file: 'src/app.js', function: 'main', line: 12}]});
   assert.deepStrictEqual(r.output.coverage, {asked: 2, calls: 3, deadlineHit: false, notChecked: []});
   assertSchema(r.output);
@@ -172,8 +172,7 @@ test('an answer for a different issue, or one this module can\'t read, is not ch
     'CH-6': details('CH-6', {}, {project: 'Not A Slug'}),
     'CH-7': details('CH-7', {}, {status: 'Resolved, by someone'}),
     'CH-8': details('CH-8', {}, {lastSeen: 3}),
-    'CH-9': details('CH-9', {}, {title: 'x'.repeat(1001)}),
-    'CH-10': details('CH-10', {}, {assignedTo: {name: 'someone'}})
+    'CH-9': details('CH-9', {}, {title: 'x'.repeat(1001)})
   };
   const r = await issuesById({shortIds: Object.keys(over)}, fakeCtx(routes({get_issue_details: byId(over)}), {settings: SETTINGS}));
   assert.deepStrictEqual(r.output.issues, []);
@@ -185,9 +184,49 @@ test('an answer for a different issue, or one this module can\'t read, is not ch
     {shortId: 'CH-6', what: 'a field this module can\'t read'},
     {shortId: 'CH-7', what: 'a field this module can\'t read'},
     {shortId: 'CH-8', what: 'a field this module can\'t read'},
-    {shortId: 'CH-9', what: 'a field this module can\'t read'},
-    {shortId: 'CH-10', what: 'a field this module can\'t read'}]);
+    {shortId: 'CH-9', what: 'a field this module can\'t read'}]);
   assertSchema(r.output);
+});
+
+// The assignee: a plain string, or the name of the object Sentry's REST API documents ({type, id, name, email}, user or
+// team). Never an email, nor a name that is one (Sentry fills a user's name with the email when none is set). Any other
+// form is withheld: the issue stays, assignedTo null and assigneeWithheld true, so a caller can say an assignee exists
+// that can't be shown.
+test('the assignee: a name or the user\'s or team\'s name, never an email; any other form is withheld and the issue kept', async () => {
+  const forms = {
+    'CH-1': [null, null, false],
+    'CH-2': ['ch-e2e-dev', 'ch-e2e-dev', false],
+    'CH-3': [{type: 'user', id: '1', name: 'Fixture Dev', email: 'dev@example.invalid'}, 'Fixture Dev', false],
+    'CH-4': [{type: 'team', id: '2', name: 'ch-e2e-team'}, 'ch-e2e-team', false],
+    'CH-5': [{type: 'user', id: '1', name: 'dev@example.invalid', email: 'dev@example.invalid'}, null, true],
+    'CH-6': ['dev@example.invalid', null, true],
+    'CH-7': ['user:dev@example.invalid', null, true],
+    'CH-8': [{type: 'robot', id: '3', name: 'ch-e2e-bot'}, null, true],
+    'CH-9': [{name: 'Fixture Dev'}, null, true],
+    'CH-10': [{type: 'user', id: '1', email: 'dev@example.invalid'}, null, true]
+  };
+  const over = Object.fromEntries(Object.entries(forms).map(([id, [v]]) => [id, details(id, {}, {assignedTo: v})]));
+  const r = await issuesById({shortIds: Object.keys(forms)}, fakeCtx(routes({get_issue_details: byId(over)}), {settings: SETTINGS}));
+  assert.deepStrictEqual(r.output.coverage.notChecked, []);
+  assert.deepStrictEqual(r.output.issues.map((i) => [i.shortId, i.assignedTo, i.assigneeWithheld]),
+    Object.entries(forms).map(([id, [, shown, withheld]]) => [id, shown, withheld]));
+  assertSchema(r.output);
+  assert.ok(!JSON.stringify(r.output).includes('@'), 'no email leaves');
+  // the other unreadable forms: too long, another type, the key missing
+  const more = {'CH-1': 'x'.repeat(201), 'CH-2': 7, 'CH-3': {type: 'user', name: 'x'.repeat(201)}, 'CH-4': [], 'CH-5': '',
+    // (an id written as a type and a value, as Sentry's API takes an assignee: never shown as a name)
+    'CH-7': 'user:12345', 'CH-8': 'team:4567', 'CH-9': {type: 'team', id: '2'}, 'CH-10': {type: 'user', id: '1', name: ''}};
+  const over2 = Object.fromEntries(Object.entries(more).map(([id, v]) => [id, details(id, {}, {assignedTo: v})]));
+  const noKey = details('CH-6'); delete noKey.structuredContent.issue.assignedTo; over2['CH-6'] = noKey;
+  const r2 = await issuesById({shortIds: Object.keys(over2)}, fakeCtx(routes({get_issue_details: byId(over2)}), {settings: SETTINGS}));
+  assert.deepStrictEqual(r2.output.issues.map((i) => [i.shortId, i.assignedTo, i.assigneeWithheld]), Object.keys(over2).map((id) => [id, null, true]));
+  assertSchema(r2.output);
+  // (the edge: 200 characters is shown, 201 is withheld above)
+  const edge = details('CH-1', {}, {assignedTo: 'x'.repeat(200)});
+  const r3 = await issuesById({shortIds: ['CH-1']}, fakeCtx(routes({get_issue_details: byId({'CH-1': edge})}), {settings: SETTINGS}));
+  assert.deepStrictEqual([r3.output.issues[0].assignedTo, r3.output.issues[0].assigneeWithheld], ['x'.repeat(200), false]);
+  // (the schema refuses an "@" in a shown assignee too: a second guard at the runtime's own output check)
+  assert.ok(!validOutput({...r3.output, issues: [{...r3.output.issues[0], assignedTo: 'dev@example.invalid'}]}));
 });
 
 test('past notAfter: no call starts; each id not read is listed, and the count of calls is said', async () => {
