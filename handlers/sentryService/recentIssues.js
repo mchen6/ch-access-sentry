@@ -63,7 +63,7 @@ const invalid = (ctx, message) => ctx.error('INPUT_REJECTED', message);
 // Sentry's refusal of the org check or the search, when nothing has been read:
 // a key it doesn't accept, one without a scope, or the rate limit, as Sentry's
 // server names them; any other, or one that can't be told, only as a refusal
-const KEY_REJECTED = `${NOTHING_READ} Sentry didn't accept your key: it may be expired, revoked or mistyped. Add a valid one with \`ch-local credentials add ch-access-sentry\`.`;
+const KEY_REJECTED = `${NOTHING_READ} Sentry didn't accept your key: it may be expired, revoked or mistyped. Put a valid one in ch-access-sentry's setting.`;
 const KEY_LACKS = `${NOTHING_READ} Sentry says your key lacks a permission this needs. Use a Sentry personal token with \`org:read\`, \`project:read\` and \`event:read\`.`;
 const RATE_LIMITED = `${NOTHING_READ} Sentry's rate limit was reached. Try again later.`;
 const WORDS = {401: KEY_REJECTED, 429: RATE_LIMITED};
