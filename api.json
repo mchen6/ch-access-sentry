@@ -18,6 +18,19 @@
             "fault": {
               "schema": "/fault/sentryService/recentIssues/fault"
             }
+          },
+          {
+            "name": "issuesById",
+            "description": "The organization's Sentry issues named by 1 to 10 short ids (as Sentry shows them, for example PROJECT-1A2), in any project and any status, in the order asked: each with its short id, its project, title, culprit, level, status, first and last seen, assignee, up to five in-app stack frames, the commit its latest event's release is named after (only a full commit sha, else null), and its link, rebuilt from the organization and the short id. Event and user counts are not given here (null). The organization is found and checked as for recentIssues. An id that names no issue the key can see in the organization, or an issue that couldn't be read, or wasn't read before notAfter, is listed in coverage with the reason. Read only.",
+            "input": {
+              "schema": "/sentryService/issuesById/input"
+            },
+            "output": {
+              "schema": "/sentryService/issuesById/output"
+            },
+            "fault": {
+              "schema": "/fault/sentryService/issuesById/fault"
+            }
           }
         ]
       }
