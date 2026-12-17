@@ -29,8 +29,8 @@ const LAST = '2026-12-01T10:00:00Z';
 
 const orgs = (list) => result({organizations: list, hasMore: false, nextCursor: null});
 const ownOrg = {slug: ORG, regionUrl: US, webUrl: `https://${ORG}.sentry.io`};
-// get_issue_details' answer, with the keys Sentry's server gives (12-16: 16 real answers' key names and types, no values;
-// ~/tmp-a/byid/details-shape.json): fields this module doesn't read included, with values that must never leave
+// get_issue_details' answer, with the keys Sentry's server gives (the key names and value types of 16 real answers, read
+// 2026-12-16; no values): fields this module doesn't read included, with values that must never leave
 const details = (id, over = {}, issueOver = {}) => result({
   issue: {shortId: id, title: `Fixture error ${id}`, culprit: 'app.handler', firstSeen: FIRST, lastSeen: LAST, occurrences: 41, usersImpacted: 7,
     status: 'unresolved', substatus: 'ongoing', assignedTo: null, issueType: 'error', issueCategory: 'error', platform: 'node', project: 'ch-e2e-api',
@@ -141,7 +141,7 @@ test('in the order asked, whatever order the answers come in; at most 3 details 
   assert.strictEqual(most, 3);
 });
 
-test('an id Sentry doesn\'t know is "no such issue in the organization"; other refusals and failures as recentIssues names them', async () => {
+test('a 404 for an id is "Sentry found no such issue for this key" (the issue, or its latest event, isn\'t there for the key); other refusals and failures as recentIssues names them', async () => {
   const over = {
     'CH-2': refused(NOT_FOUND),
     'CH-3': refused('**Missing Permission**\nscope'),
@@ -153,7 +153,7 @@ test('an id Sentry doesn\'t know is "no such issue in the organization"; other r
   const r = await issuesById({shortIds: ['CH-1', 'CH-2', 'CH-3', 'CH-4', 'CH-5', 'CH-6']}, ctx);
   assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-1']);
   assert.deepStrictEqual(r.output.coverage.notChecked, [
-    {shortId: 'CH-2', what: 'no such issue in the organization'},
+    {shortId: 'CH-2', what: 'Sentry found no such issue for this key'},
     {shortId: 'CH-3', what: 'Sentry refused its details (scope)'},
     {shortId: 'CH-4', what: 'Sentry refused its details (rate)'},
     {shortId: 'CH-5', what: 'Sentry refused its details (unknown)'},
@@ -204,12 +204,11 @@ test('past notAfter: no call starts; each id not read is listed, and the count o
   clock.now = () => t;
   const ctx = fakeCtx(routes({get_issue_details: (args) => { t = T0 + 1001; return details(args.issueId); }}), {settings: SETTINGS});
   const r = await issuesById({shortIds: ['CH-1', 'CH-2', 'CH-3', 'CH-4'], notAfter: T0 + 1000}, ctx);
-  const started = ctx.calls.filter((c) => c.tool === 'get_issue_details').length;
-  assert.ok(started >= 1 && started <= 3, String(started));
-  assert.strictEqual(r.output.issues.length + r.output.coverage.notChecked.length, 4);
-  assert.strictEqual(r.output.coverage.deadlineHit, true);
-  assert.strictEqual(r.output.coverage.calls, 1 + started);
-  for (const n of r.output.coverage.notChecked) assert.strictEqual(n.what, 'not read before the cutoff');
+  // (the first call moves the clock past notAfter as it is made, before the other two readers start: each must look)
+  assert.deepStrictEqual(ctx.calls.map((c) => c.tool), ['find_organizations', 'get_issue_details']);
+  assert.deepStrictEqual(r.output.issues.map((i) => i.shortId), ['CH-1']);
+  assert.deepStrictEqual(r.output.coverage, {asked: 4, calls: 2, deadlineHit: true,
+    notChecked: ['CH-2', 'CH-3', 'CH-4'].map((shortId) => ({shortId, what: 'not read before the cutoff'}))});
 });
 
 test('the manifest offers the action, and the module calls no tool it didn\'t before', () => {

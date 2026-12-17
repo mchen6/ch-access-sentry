@@ -64,8 +64,9 @@ module.exports = async (input, ctx) => {
       if (ownTableError(e)) throw e;
       return {what: 'its details couldn\'t be read'};
     }
-    // (a 404, as Sentry's server writes it: the id names no issue this key can see in the org)
-    if (d.refused != null) return {what: d.refused.status === 404 ? 'no such issue in the organization' : `Sentry refused its details (${remote.classOf(d.refused)})`};
+    // (a 404, as Sentry's server writes it: no issue for this id that the key can see in the org, or its latest event
+    // gone; the server's calls behind the tool can't be told apart, so the words claim no more than that)
+    if (d.refused != null) return {what: d.refused.status === 404 ? 'Sentry found no such issue for this key' : `Sentry refused its details (${remote.classOf(d.refused)})`};
     const r = detailsIssueOf(d.body, org, shortId);
     return r.issue != null ? {issue: r.issue} : {what: r.notChecked};
   };
